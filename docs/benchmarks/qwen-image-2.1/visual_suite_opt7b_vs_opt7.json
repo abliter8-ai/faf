@@ -1,0 +1,93 @@
+[
+  {
+    "id": "vis_photo_irish",
+    "eq_vs_opt7": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": false,
+      "faf.png": false
+    },
+    "rgb_mae": 2.51e-05,
+    "rgb_max": 1,
+    "a_mae": 1.72e-05,
+    "a_max": 1
+  },
+  {
+    "id": "vis_anatomy_hands",
+    "eq_vs_opt7": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": false,
+      "faf.png": false
+    },
+    "rgb_mae": 2.48e-05,
+    "rgb_max": 1,
+    "a_mae": 1.72e-05,
+    "a_max": 1
+  },
+  {
+    "id": "vis_typography_harbor",
+    "eq_vs_opt7": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": false,
+      "faf.png": false
+    },
+    "rgb_mae": 4.58e-05,
+    "rgb_max": 1,
+    "a_mae": 6.7e-06,
+    "a_max": 1
+  },
+  {
+    "id": "vis_spatial_books",
+    "eq_vs_opt7": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": false,
+      "faf.png": false
+    },
+    "rgb_mae": 3.05e-05,
+    "rgb_max": 1,
+    "a_mae": 9.5e-06,
+    "a_max": 1
+  },
+  {
+    "id": "vis_multilingual_jp",
+    "eq_vs_opt7": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": false,
+      "faf.png": false
+    },
+    "rgb_mae": 3.97e-05,
+    "rgb_max": 1,
+    "a_mae": 7.6e-06,
+    "a_max": 1
+  },
+  {
+    "id": "vis_composition_cafe",
+    "eq_vs_opt7": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": false,
+      "faf.png": false
+    },
+    "rgb_mae": 4.13e-05,
+    "rgb_max": 1,
+    "a_mae": 5.7e-06,
+    "a_max": 1
+  },
+  {
+    "id": "vis_transparency_badge",
+    "eq_vs_opt7": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": false,
+      "faf.png": false
+    },
+    "rgb_mae": 1.81e-05,
+    "rgb_max": 1,
+    "a_mae": 7.6e-06,
+    "a_max": 1
+  }
+]

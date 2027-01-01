@@ -100,6 +100,13 @@ void qi_flash_attn_8w_bf16x2(const uint16_t *q, const uint16_t *k, const uint16_
                              const uint16_t *cache_k, const uint16_t *cache_v,
                              uint16_t *out, int64_t prefix_len, int64_t img_len, int64_t H,
                              bool prefix_cached, hipStream_t stream);
+// Same fast exact bf16x2 attention, writing F16 x_packed [K/16][R_pad][16] directly from O registers
+// (skips attn_out_ write/read and eliminates linear_pack_x_f16 across all 256 transformer blocks).
+void qi_flash_attn_8w_pack_f16_bf16x2(const uint16_t *q, const uint16_t *k, const uint16_t *v,
+                                      const uint16_t *cache_k, const uint16_t *cache_v,
+                                      uint16_t *prefix_tmp_bf16, uint16_t *x_packed_out,
+                                      int64_t prefix_len, int64_t img_len, int64_t H,
+                                      bool prefix_cached, hipStream_t stream);
 
 // Pack NCHW [64, H, W] FP32 -> [H*W, 64] BF16 and unpack back.
 void qi_pack_latent_bf16(const float *z_nchw, uint16_t *tok_bf16, int64_t C, int64_t H, int64_t W,

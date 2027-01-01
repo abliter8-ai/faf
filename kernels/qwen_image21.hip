@@ -607,6 +607,40 @@ __global__ void k_add_inplace_bf16(uint16_t *x, const uint16_t *y, int64_t n) {
 
 // ---- VAE Decoder kernels ----
 
+template <int TP, int NCH, bool SILU>
+__global__ void __launch_bounds__(TP * 32)
+k_vae_rmsnorm_2d_1pass_f32(const float *__restrict__ x, const float *__restrict__ gamma,
+                           float *__restrict__ out, int64_t HW, float eps) {
+    constexpr int C = TP * NCH;
+    const int lane = threadIdx.x & 31, wid = threadIdx.x >> 5;
+    const int64_t p = (int64_t)blockIdx.x * 32 + lane;
+    float vals[NCH];
+    float ss = 0.0f;
+    if (p < HW) {
+        #pragma unroll
+        for (int k = 0; k < NCH; ++k) {
+            int64_t c = wid + k * TP;
+            float v = x[c * HW + p];
+            vals[k] = v;
+            ss += v * v;
+        }
+    }
+    __shared__ float sm[TP][32];
+    sm[wid][lane] = ss;
+    __syncthreads();
+    if (p >= HW) return;
+    float tot = 0.0f;
+    #pragma unroll
+    for (int w = 0; w < TP; ++w) tot += sm[w][lane];
+    float inv = sqrtf((float)C) / fmaxf(sqrtf(tot), eps);
+    #pragma unroll
+    for (int k = 0; k < NCH; ++k) {
+        int64_t c = wid + k * TP;
+        float v = vals[k] * inv * gamma[c];
+        out[c * HW + p] = SILU ? silu_f(v) : v;
+    }
+}
+
 __global__ void k_vae_rmsnorm_2d_f32(const float *x, const float *gamma, float *out,
                                      int64_t C, int64_t HW, float eps, bool apply_silu) {
     int64_t p = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -682,9 +716,15 @@ __global__ void k_vae_dup_up2x_add_f32(const float *x, float *out,
     out[idx] += x[(ci * H + ih) * W + iw];
 }
 
-__global__ void k_vae_add_f32(const float *a, const float *b, float *out, int64_t n) {
-    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = a[i] + b[i];
+__global__ void k_vae_add_f32(const float *__restrict__ a, const float *__restrict__ b, float *__restrict__ out, int64_t n) {
+    int64_t i4 = ((int64_t)blockIdx.x * blockDim.x + threadIdx.x) * 4;
+    if (i4 + 4 <= n) {
+        float4 va = *reinterpret_cast<const float4 *>(a + i4);
+        float4 vb = *reinterpret_cast<const float4 *>(b + i4);
+        *reinterpret_cast<float4 *>(out + i4) = make_float4(va.x + vb.x, va.y + vb.y, va.z + vb.z, va.w + vb.w);
+    } else {
+        for (int64_t i = i4; i < n; ++i) out[i] = a[i] + b[i];
+    }
 }
 
 __global__ void k_vae_mid_attn_f32(const float *qkv, float *out, int64_t C, int64_t HW) {
@@ -1369,11 +1409,13 @@ __device__ __forceinline__ wmma_bf16x16 wmma_load_rows_b32(const uint16_t *p, in
 // opt7 fast cached-prefix 8-wave FlashAttention-2 (exact bf16x2 P_hi+P_lo, 0 spills):
 // split unmasked main loop, zero-LDS DPP 16-lane max/sum, skewed vt_lds (P_LD=36 + (d>>3)*4, b64),
 // and P_STR=34 (b32) to eliminate LDS bank conflicts and lgkmcnt stalls.
+template <bool PackOut>
 __global__ void __launch_bounds__(256)
 k_qi_flash_attn_8w_cached_fast_bf16x2(const uint16_t *__restrict__ q, const uint16_t *__restrict__ k,
                                       const uint16_t *__restrict__ v, const uint16_t *__restrict__ ck,
                                       const uint16_t *__restrict__ cv, uint16_t *__restrict__ out,
-                                      int64_t prefix_len, int64_t img_len, int64_t H) {
+                                      int64_t prefix_len, int64_t img_len, int64_t H,
+                                      int64_t out_row_off, int64_t R_pad, int64_t M_total) {
 #if defined(__gfx1151__) || defined(__HIP_DEVICE_COMPILE__)
     constexpr int WAVES = 8, D = 128, BC = 32, BR = 128, K_LD = D + 8, P_LD = 36, P_STR = 34, SKEW = 4;
     constexpr int kKVBytes = BC * K_LD * 2;
@@ -1555,20 +1597,57 @@ k_qi_flash_attn_8w_cached_fast_bf16x2(const uint16_t *__restrict__ q, const uint
         }
     }
 
-    #pragma unroll
-    for (int r = 0; r < 8; ++r) {
-        int lr = 2 * r + (lane >> 4);
-        int64_t qi = q_wave_base + lr;
-        if (qi < q_total) {
-            float inv = (l[r] > 0.0f) ? (1.0f / l[r]) : 0.0f;
-            uint16_t *dst = out + qi * stride + h * D + col16;
-            dst[0] = f32_to_bf16(o[0][r] * inv); dst[16] = f32_to_bf16(o[1][r] * inv);
-            dst[32] = f32_to_bf16(o[2][r] * inv); dst[48] = f32_to_bf16(o[3][r] * inv);
-            dst[64] = f32_to_bf16(o[4][r] * inv); dst[80] = f32_to_bf16(o[5][r] * inv);
-            dst[96] = f32_to_bf16(o[6][r] * inv); dst[112] = f32_to_bf16(o[7][r] * inv);
+    if constexpr (PackOut) {
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            int lr = 2 * r + (lane >> 4);
+            int64_t qi = q_wave_base + lr;
+            int64_t rg = out_row_off + qi;
+            if (qi < q_total) {
+                float inv = (l[r] > 0.0f) ? (1.0f / l[r]) : 0.0f;
+                #pragma unroll
+                for (int dt = 0; dt < 8; ++dt) {
+                    uint16_t b = f32_to_bf16(o[dt][r] * inv);
+                    uint32_t pk = __builtin_bit_cast(uint32_t, __builtin_amdgcn_cvt_pkrtz(bf16_to_f32(b), 0.0f));
+                    out[((h * 8 + dt) * R_pad + rg) * 16 + col16] = (uint16_t)(pk & 0xffffu);
+                }
+            } else if (rg < R_pad && rg >= M_total) {
+                #pragma unroll
+                for (int dt = 0; dt < 8; ++dt) {
+                    out[((h * 8 + dt) * R_pad + rg) * 16 + col16] = 0;
+                }
+            }
+        }
+    } else {
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            int lr = 2 * r + (lane >> 4);
+            int64_t qi = q_wave_base + lr;
+            if (qi < q_total) {
+                float inv = (l[r] > 0.0f) ? (1.0f / l[r]) : 0.0f;
+                uint16_t *dst = out + qi * stride + h * D + col16;
+                dst[0] = f32_to_bf16(o[0][r] * inv); dst[16] = f32_to_bf16(o[1][r] * inv);
+                dst[32] = f32_to_bf16(o[2][r] * inv); dst[48] = f32_to_bf16(o[3][r] * inv);
+                dst[64] = f32_to_bf16(o[4][r] * inv); dst[80] = f32_to_bf16(o[5][r] * inv);
+                dst[96] = f32_to_bf16(o[6][r] * inv); dst[112] = f32_to_bf16(o[7][r] * inv);
+            }
         }
     }
 #endif
+}
+
+__global__ void k_qi_pack_prefix_rows_f16(const uint16_t *__restrict__ src_bf16,
+                                          uint16_t *__restrict__ dst_packed_f16,
+                                          int64_t P, int64_t R_pad, int64_t K) {
+    int64_t kb_tot = K >> 4;
+    int64_t total = P * kb_tot * 16;
+    int64_t idx = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+    int64_t col = idx & 15, t = idx >> 4;
+    int64_t kb = t % kb_tot, r = t / kb_tot;
+    uint16_t b = src_bf16[r * K + kb * 16 + col];
+    uint32_t pk = __builtin_bit_cast(uint32_t, __builtin_amdgcn_cvt_pkrtz(bf16_to_f32(b), 0.0f));
+    dst_packed_f16[(kb * R_pad + r) * 16 + col] = (uint16_t)(pk & 0xffffu);
 }
 
 // Fused gated residual (in-place x) + LayerNorm(no affine)*(1+scale) + F16 x_packed [KB][R_pad][16] (D=4096).
@@ -2008,27 +2087,54 @@ void qi_flash_attn_8w_bf16x2(const uint16_t *q, const uint16_t *k, const uint16_
                              uint16_t *out, int64_t prefix_len, int64_t img_len, int64_t H,
                              bool prefix_cached, hipStream_t stream) {
     if (!prefix_cached && prefix_len > 0 && img_len > 0) {
-        // On gfx1151, v_wmma_f32_16x16x16_bf16 propagates the sign bit of (0.0 * v[j]) (and NaN)
-        // within a 16-key tile. Launch prefix causal attention in isolation (img_len=0, never reads
-        // image Q/K/V) and image bidirectional attention on the fast cached-prefix kernel (identical
-        // row tiling, 0 spills, and guaranteed prefix_cache=on vs off bit-identity).
         const int64_t stride = prefix_len * H * 128;
         dim3 grid_p((unsigned)((prefix_len + 127) / 128), (unsigned)H);
         k_qi_flash_attn_8w_bf16x2<<<grid_p, 256, 0, stream>>>(q, k, v, nullptr, nullptr, out, prefix_len, 0, H, false);
         dim3 grid_i((unsigned)((img_len + 127) / 128), (unsigned)H);
-        k_qi_flash_attn_8w_cached_fast_bf16x2<<<grid_i, 256, 0, stream>>>(
-            q + stride, k + stride, v + stride, k, v, out + stride, prefix_len, img_len, H);
+        k_qi_flash_attn_8w_cached_fast_bf16x2<false><<<grid_i, 256, 0, stream>>>(
+            q + stride, k + stride, v + stride, k, v, out + stride, prefix_len, img_len, H, 0, 0, 0);
         return;
     }
     if (prefix_cached) {
         dim3 grid((unsigned)((img_len + 127) / 128), (unsigned)H);
-        k_qi_flash_attn_8w_cached_fast_bf16x2<<<grid, 256, 0, stream>>>(
-            q, k, v, cache_k, cache_v, out, prefix_len, img_len, H);
+        k_qi_flash_attn_8w_cached_fast_bf16x2<false><<<grid, 256, 0, stream>>>(
+            q, k, v, cache_k, cache_v, out, prefix_len, img_len, H, 0, 0, 0);
         return;
     }
     const int64_t q_total = prefix_len + img_len;
     dim3 grid((unsigned)((q_total + 127) / 128), (unsigned)H);
     k_qi_flash_attn_8w_bf16x2<<<grid, 256, 0, stream>>>(q, k, v, cache_k, cache_v, out, prefix_len, img_len, H, false);
+}
+
+void qi_flash_attn_8w_pack_f16_bf16x2(const uint16_t *q, const uint16_t *k, const uint16_t *v,
+                                      const uint16_t *cache_k, const uint16_t *cache_v,
+                                      uint16_t *prefix_tmp_bf16, uint16_t *x_packed_out,
+                                      int64_t prefix_len, int64_t img_len, int64_t H,
+                                      bool prefix_cached, hipStream_t stream) {
+    if (prefix_cached) {
+        const int64_t R_pad = (img_len + 15) & ~int64_t(15);
+        dim3 grid((unsigned)((img_len + 127) / 128), (unsigned)H);
+        k_qi_flash_attn_8w_cached_fast_bf16x2<true><<<grid, 256, 0, stream>>>(
+            q, k, v, cache_k, cache_v, x_packed_out, prefix_len, img_len, H, 0, R_pad, img_len);
+        return;
+    }
+    const int64_t M_total = prefix_len + img_len;
+    const int64_t R_pad = (M_total + 15) & ~int64_t(15);
+    const int64_t K = H * 128;
+    const int64_t stride = prefix_len * K;
+    if (prefix_len > 0) {
+        dim3 grid_p((unsigned)((prefix_len + 127) / 128), (unsigned)H);
+        k_qi_flash_attn_8w_bf16x2<<<grid_p, 256, 0, stream>>>(
+            q, k, v, nullptr, nullptr, prefix_tmp_bf16, prefix_len, 0, H, false);
+        int64_t tot_p = prefix_len * K;
+        k_qi_pack_prefix_rows_f16<<<(unsigned)((tot_p + 255) / 256), 256, 0, stream>>>(
+            prefix_tmp_bf16, x_packed_out, prefix_len, R_pad, K);
+    }
+    if (img_len > 0) {
+        dim3 grid_i((unsigned)(((R_pad - prefix_len) + 127) / 128), (unsigned)H);
+        k_qi_flash_attn_8w_cached_fast_bf16x2<true><<<grid_i, 256, 0, stream>>>(
+            q + stride, k + stride, v + stride, k, v, x_packed_out, prefix_len, img_len, H, prefix_len, R_pad, M_total);
+    }
 }
 
 void vae_pack_conv3x3_w_bf16(const uint16_t *w_src, uint16_t *w_pk, int64_t Cin, int64_t Cout, hipStream_t stream) {
@@ -2131,7 +2237,19 @@ void q3vl_add_inplace_bf16(uint16_t *x, const uint16_t *y, int64_t n, hipStream_
 void vae_rmsnorm_2d_f32(const float *x, const float *gamma, float *out,
                         int64_t C, int64_t H, int64_t W, float eps, bool apply_silu, hipStream_t stream) {
     int64_t HW = H * W;
-    k_vae_rmsnorm_2d_f32<<<(HW + 255) / 256, 256, 0, stream>>>(x, gamma, out, C, HW, eps, apply_silu);
+    if (C == 144) {
+        if (apply_silu)
+            k_vae_rmsnorm_2d_1pass_f32<4, 36, true><<<(unsigned)((HW + 31) / 32), 128, 0, stream>>>(x, gamma, out, HW, eps);
+        else
+            k_vae_rmsnorm_2d_1pass_f32<4, 36, false><<<(unsigned)((HW + 31) / 32), 128, 0, stream>>>(x, gamma, out, HW, eps);
+    } else if (C == 288) {
+        if (apply_silu)
+            k_vae_rmsnorm_2d_1pass_f32<8, 36, true><<<(unsigned)((HW + 31) / 32), 256, 0, stream>>>(x, gamma, out, HW, eps);
+        else
+            k_vae_rmsnorm_2d_1pass_f32<8, 36, false><<<(unsigned)((HW + 31) / 32), 256, 0, stream>>>(x, gamma, out, HW, eps);
+    } else {
+        k_vae_rmsnorm_2d_f32<<<(HW + 255) / 256, 256, 0, stream>>>(x, gamma, out, C, HW, eps, apply_silu);
+    }
 }
 
 void vae_conv2d_bf16w_f32(const float *x, const uint16_t *w, const float *bias, float *out,
@@ -2153,7 +2271,8 @@ void vae_dup_up2x_add_f32(const float *x, float *out, int64_t Cin, int64_t Cout,
 }
 
 void vae_add_f32(const float *a, const float *b, float *out, int64_t n, hipStream_t stream) {
-    k_vae_add_f32<<<(n + 255) / 256, 256, 0, stream>>>(a, b, out, n);
+    int64_t n4 = (n + 3) / 4;
+    k_vae_add_f32<<<(unsigned)((n4 + 255) / 256), 256, 0, stream>>>(a, b, out, n);
 }
 
 void vae_mid_attn_f32(const float *qkv, float *out, int64_t C, int64_t HW, hipStream_t stream) {

@@ -1,0 +1,268 @@
+{
+  "note": "Parsed verbatim from task-1835 stdout (run_paired_bench.py completed all 5 alternating rounds + 3 changed prompts; only --out path prefix lacked /home/abliter8).",
+  "power_mode": "auto",
+  "summary": {
+    "faf_image_bridge_opt7:hit": {
+      "active_med_s": 17.173,
+      "active_range_s": [
+        17.154,
+        17.175
+      ],
+      "proc_med_s": 20.744,
+      "dit_med_s": 15.55,
+      "vae_med_s": 1.48,
+      "sclk_med_mhz": 2712.69,
+      "temp_max_c": 89.0
+    },
+    "faf_image_bridge_opt7b:miss": {
+      "active_med_s": 16.813,
+      "active_range_s": [
+        16.802,
+        16.843
+      ],
+      "proc_med_s": 23.903,
+      "dit_med_s": 14.94,
+      "vae_med_s": 1.48,
+      "sclk_med_mhz": 2739.46,
+      "temp_max_c": 91.0
+    },
+    "faf_image_bridge_opt7b:hit": {
+      "active_med_s": 16.585,
+      "active_range_s": [
+        16.567,
+        16.587
+      ],
+      "proc_med_s": 20.175,
+      "dit_med_s": 14.97,
+      "vae_med_s": 1.48,
+      "sclk_med_mhz": 2699.29,
+      "temp_max_c": 88.0
+    }
+  },
+  "repeated": [
+    {
+      "round": 0,
+      "spec": "faf_image_bridge_opt7:hit",
+      "wall_s": 21.3002,
+      "proc_s": 20.7333,
+      "active_s": 17.1733,
+      "cond_cache_ms": 31.3,
+      "dit_s": 15.55,
+      "vae_s": 1.49,
+      "png_s": 0.102,
+      "sclk_mhz": 2710.83,
+      "temp_c": 88.0
+    },
+    {
+      "round": 0,
+      "spec": "faf_image_bridge_opt7b:miss",
+      "wall_s": 24.6847,
+      "proc_s": 23.893,
+      "active_s": 16.843,
+      "cond_cache_ms": 25.0,
+      "dit_s": 14.97,
+      "vae_s": 1.48,
+      "png_s": 0.103,
+      "sclk_mhz": 2739.37,
+      "temp_c": 89.0
+    },
+    {
+      "round": 0,
+      "spec": "faf_image_bridge_opt7b:hit",
+      "wall_s": 20.7358,
+      "proc_s": 20.1942,
+      "active_s": 16.5842,
+      "cond_cache_ms": 30.2,
+      "dit_s": 14.97,
+      "vae_s": 1.48,
+      "png_s": 0.104,
+      "sclk_mhz": 2696.0,
+      "temp_c": 87.0
+    },
+    {
+      "round": 1,
+      "spec": "faf_image_bridge_opt7b:hit",
+      "wall_s": 20.7276,
+      "proc_s": 20.1755,
+      "active_s": 16.5855,
+      "cond_cache_ms": 31.5,
+      "dit_s": 14.97,
+      "vae_s": 1.48,
+      "png_s": 0.104,
+      "sclk_mhz": 2695.54,
+      "temp_c": 87.0
+    },
+    {
+      "round": 1,
+      "spec": "faf_image_bridge_opt7b:miss",
+      "wall_s": 24.6928,
+      "proc_s": 23.943,
+      "active_s": 16.803,
+      "cond_cache_ms": 27.1,
+      "dit_s": 14.93,
+      "vae_s": 1.48,
+      "png_s": 0.103,
+      "sclk_mhz": 2739.46,
+      "temp_c": 88.0
+    },
+    {
+      "round": 1,
+      "spec": "faf_image_bridge_opt7:hit",
+      "wall_s": 21.3096,
+      "proc_s": 20.7628,
+      "active_s": 17.1728,
+      "cond_cache_ms": 31.8,
+      "dit_s": 15.56,
+      "vae_s": 1.48,
+      "png_s": 0.101,
+      "sclk_mhz": 2713.21,
+      "temp_c": 89.0
+    },
+    {
+      "round": 2,
+      "spec": "faf_image_bridge_opt7:hit",
+      "wall_s": 21.3018,
+      "proc_s": 20.7649,
+      "active_s": 17.1749,
+      "cond_cache_ms": 32.9,
+      "dit_s": 15.56,
+      "vae_s": 1.48,
+      "png_s": 0.102,
+      "sclk_mhz": 2712.69,
+      "temp_c": 86.0
+    },
+    {
+      "round": 2,
+      "spec": "faf_image_bridge_opt7b:miss",
+      "wall_s": 24.7156,
+      "proc_s": 23.933,
+      "active_s": 16.823,
+      "cond_cache_ms": 27.6,
+      "dit_s": 14.95,
+      "vae_s": 1.48,
+      "png_s": 0.103,
+      "sclk_mhz": 2739.74,
+      "temp_c": 91.0
+    },
+    {
+      "round": 2,
+      "spec": "faf_image_bridge_opt7b:hit",
+      "wall_s": 20.7245,
+      "proc_s": 20.1767,
+      "active_s": 16.5867,
+      "cond_cache_ms": 32.7,
+      "dit_s": 14.97,
+      "vae_s": 1.48,
+      "png_s": 0.104,
+      "sclk_mhz": 2699.29,
+      "temp_c": 86.0
+    },
+    {
+      "round": 3,
+      "spec": "faf_image_bridge_opt7b:hit",
+      "wall_s": 20.6917,
+      "proc_s": 20.1667,
+      "active_s": 16.5867,
+      "cond_cache_ms": 32.7,
+      "dit_s": 14.97,
+      "vae_s": 1.48,
+      "png_s": 0.104,
+      "sclk_mhz": 2699.61,
+      "temp_c": 88.0
+    },
+    {
+      "round": 3,
+      "spec": "faf_image_bridge_opt7b:miss",
+      "wall_s": 24.7022,
+      "proc_s": 23.882,
+      "active_s": 16.802,
+      "cond_cache_ms": 27.2,
+      "dit_s": 14.93,
+      "vae_s": 1.48,
+      "png_s": 0.102,
+      "sclk_mhz": 2739.89,
+      "temp_c": 88.0
+    },
+    {
+      "round": 3,
+      "spec": "faf_image_bridge_opt7:hit",
+      "wall_s": 21.3163,
+      "proc_s": 20.7438,
+      "active_s": 17.1638,
+      "cond_cache_ms": 31.8,
+      "dit_s": 15.55,
+      "vae_s": 1.48,
+      "png_s": 0.102,
+      "sclk_mhz": 2712.66,
+      "temp_c": 88.0
+    },
+    {
+      "round": 4,
+      "spec": "faf_image_bridge_opt7:hit",
+      "wall_s": 21.2994,
+      "proc_s": 20.7335,
+      "active_s": 17.1535,
+      "cond_cache_ms": 31.5,
+      "dit_s": 15.54,
+      "vae_s": 1.48,
+      "png_s": 0.102,
+      "sclk_mhz": 2713.72,
+      "temp_c": 87.0
+    },
+    {
+      "round": 4,
+      "spec": "faf_image_bridge_opt7b:miss",
+      "wall_s": 24.671,
+      "proc_s": 23.903,
+      "active_s": 16.813,
+      "cond_cache_ms": 27.2,
+      "dit_s": 14.94,
+      "vae_s": 1.48,
+      "png_s": 0.103,
+      "sclk_mhz": 2738.69,
+      "temp_c": 89.0
+    },
+    {
+      "round": 4,
+      "spec": "faf_image_bridge_opt7b:hit",
+      "wall_s": 20.6807,
+      "proc_s": 20.1365,
+      "active_s": 16.5665,
+      "cond_cache_ms": 32.5,
+      "dit_s": 14.95,
+      "vae_s": 1.48,
+      "png_s": 0.104,
+      "sclk_mhz": 2699.32,
+      "temp_c": 87.0
+    }
+  ],
+  "changed": [
+    {
+      "round": 0,
+      "spec": "faf_image_bridge_opt7b:miss",
+      "wall_s": 24.6563,
+      "proc_s": 23.812,
+      "active_s": 16.692,
+      "dit_s": 14.93,
+      "vae_s": 1.47
+    },
+    {
+      "round": 1,
+      "spec": "faf_image_bridge_opt7b:miss",
+      "wall_s": 24.6509,
+      "proc_s": 23.828,
+      "active_s": 16.678,
+      "dit_s": 14.92,
+      "vae_s": 1.48
+    },
+    {
+      "round": 2,
+      "spec": "faf_image_bridge_opt7b:miss",
+      "wall_s": 24.651,
+      "proc_s": 23.85,
+      "active_s": 16.78,
+      "dit_s": 14.9,
+      "vae_s": 1.48
+    }
+  ]
+}
