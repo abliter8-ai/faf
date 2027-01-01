@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Stage-by-stage mathematical parity comparator (native faf vs offline Diffusers reference).
+
+Computes max_abs_error, relative L2 error, and cosine similarity at every checkpoint:
+  1. cond_bf16.bin       (text conditioning embeddings, pre-final-RMSNorm)
+  2. sigmas_f32.bin      (sampling schedule)
+  3. block0_out_bf16.bin (first transformer block output)
+  4. step0_vel_f32.bin   (step 0 velocity prediction)
+  5. step0_lat_f32.bin   (step 0 post-Euler latent)
+  6. final_lat_f32.bin   (final 8-step latent)
+  7. vae_in_f32.bin      (post-denormalisation VAE input)
+  8. rgba_u8.bin         (decoded RGBA pixels)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+
+
+def load_bf16(path: Path) -> np.ndarray:
+    u16 = np.fromfile(str(path), dtype=np.uint16)
+    return (u16.astype(np.uint32) << 16).view(np.float32)
+
+
+def metrics(ref: np.ndarray, test: np.ndarray) -> dict:
+    r = ref.astype(np.float64).ravel()
+    t = test.astype(np.float64).ravel()
+    assert r.shape == t.shape, f"shape mismatch: ref={r.shape} test={t.shape}"
+    diff = t - r
+    max_abs = float(np.max(np.abs(diff)))
+    r_norm = float(np.linalg.norm(r))
+    rel_l2 = float(np.linalg.norm(diff) / (r_norm + 1e-30))
+    t_norm = float(np.linalg.norm(t))
+    cos = float(np.dot(r, t) / ((r_norm * t_norm) + 1e-30))
+    mae = float(np.mean(np.abs(diff)))
+    return {
+        "n": int(r.size),
+        "nans_ref": int(np.isnan(r).sum()),
+        "nans_test": int(np.isnan(t).sum()),
+        "max_abs": max_abs,
+        "mae": mae,
+        "rel_l2": rel_l2,
+        "cos": cos,
+        "ref_rms": float(np.sqrt(np.mean(r * r))),
+        "test_rms": float(np.sqrt(np.mean(t * t))),
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ref", required=True, help="Diffusers fixture directory")
+    ap.add_argument("--faf", required=True, help="Native faf dump directory")
+    ap.add_argument("--out-json", default="")
+    args = ap.parse_args()
+
+    rdir, fdir = Path(args.ref), Path(args.faf)
+    checks = [
+        ("cond_bf16", "cond_bf16.bin", "bf16"),
+        ("sigmas_f32", "sigmas_f32.bin", "f32"),
+        ("block0_out_bf16", "block0_out_bf16.bin", "bf16"),
+        ("step0_vel_f32", "step0_vel_f32.bin", "f32"),
+        ("step0_lat_f32", "step0_lat_f32.bin", "f32"),
+        ("final_lat_f32", "final_lat_f32.bin", "f32"),
+        ("vae_in_f32", "vae_in_f32.bin", "f32"),
+        ("rgba_u8", "rgba_u8.bin", "u8"),
+    ]
+    report = {}
+    print(f"{'stage':<18} {'n':>10} {'max_abs':>12} {'rel_l2':>12} {'cos':>12} {'ref_rms':>10} {'test_rms':>10}")
+    print("-" * 92)
+    for name, fn, kind in checks:
+        rp, fp = rdir / fn, fdir / fn
+        if not rp.exists() or not fp.exists():
+            continue
+        if kind == "bf16":
+            r, t = load_bf16(rp), load_bf16(fp)
+        elif kind == "f32":
+            r, t = np.fromfile(str(rp), dtype=np.float32), np.fromfile(str(fp), dtype=np.float32)
+        else:
+            r, t = np.fromfile(str(rp), dtype=np.uint8).astype(np.float32), np.fromfile(str(fp), dtype=np.uint8).astype(np.float32)
+        m = metrics(r, t)
+        if kind == "u8":
+            r4, t4 = r.reshape(-1, 4), t.reshape(-1, 4)
+            rgb_m = metrics(r4[:, :3], t4[:, :3])
+            a_m = metrics(r4[:, 3], t4[:, 3])
+            m["rgb"] = rgb_m
+            m["alpha"] = a_m
+            m["per_channel_mean_ref"] = [round(float(r4[:, c].mean()), 2) for c in range(4)]
+            m["per_channel_mean_test"] = [round(float(t4[:, c].mean()), 2) for c in range(4)]
+            m["per_channel_corr"] = [
+                round(float(np.corrcoef(r4[:, c], t4[:, c])[0, 1]) if r4[:, c].std() > 0 and t4[:, c].std() > 0 else 1.0, 5)
+                for c in range(4)
+            ]
+            r_tr = r4[:, 3] < 128
+            t_tr = t4[:, 3] < 128
+            union = int((r_tr | t_tr).sum())
+            inter = int((r_tr & t_tr).sum())
+            m["alpha_transp_pct_ref"] = round(float(r_tr.mean() * 100.0), 3)
+            m["alpha_transp_pct_test"] = round(float(t_tr.mean() * 100.0), 3)
+            m["alpha_mask_iou"] = round(float(inter / union), 5) if union > 0 else 1.0
+            opq = r4[:, 3] >= 128
+            if opq.any():
+                m["rgb_opaque_mae"] = round(float(np.mean(np.abs(t4[opq, :3] - r4[opq, :3]))), 4)
+        report[name] = m
+        print(f"{name:<18} {m['n']:>10} {m['max_abs']:>12.6g} {m['rel_l2']:>12.6g} {m['cos']:>12.8f} {m['ref_rms']:>10.4f} {m['test_rms']:>10.4f}")
+        if kind == "u8":
+            print(f"  RGB   mae={m['rgb']['mae']:.4f} max={m['rgb']['max_abs']:.0f} rel_l2={m['rgb']['rel_l2']:.6g} cos={m['rgb']['cos']:.8f} corr={m['per_channel_corr'][:3]}")
+            print(f"  Alpha mae={m['alpha']['mae']:.4f} max={m['alpha']['max_abs']:.0f} rel_l2={m['alpha']['rel_l2']:.6g} cos={m['alpha']['cos']:.8f} corr={m['per_channel_corr'][3]} transp={m['alpha_transp_pct_ref']}%/{m['alpha_transp_pct_test']}% IoU={m['alpha_mask_iou']}")
+
+    if args.out_json:
+        Path(args.out_json).write_text(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()

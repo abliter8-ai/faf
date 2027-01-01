@@ -430,10 +430,31 @@ faf_add_exe(test_moe_hybrid faf_kernels faf_formats faf_runtime)
 faf_add_microbench(bench_moe_small_t faf_kernels faf_formats faf_runtime)
 faf_add_microbench(bench_ht4 faf_kernels faf_formats faf_runtime)
 
+add_executable(convert_qwen_image tools/convert_qwen_image.cpp)
+target_link_libraries(convert_qwen_image PRIVATE faf_formats faf_serve faf_runtime)
+
+add_library(faf_qwen_image21_core STATIC
+    runtime/qwen_image21_cond.cpp
+    runtime/qwen_image21.cpp
+    runtime/qwen_image21_vae.cpp
+)
+faf_hip_sources(faf_qwen_image21_core kernels/qwen_image21.hip)
+target_include_directories(faf_qwen_image21_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(faf_qwen_image21_core PUBLIC faf_model faf_kernels faf_formats faf_runtime faf_stb_impl)
+
+add_library(faf_qwen3vl_text STATIC
+    runtime/qwen3vl_text.cpp
+)
+target_include_directories(faf_qwen3vl_text PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(faf_qwen3vl_text PUBLIC faf_qwen_image21_core)
+
+faf_add_exe(faf_image_bridge faf_qwen3vl_text faf_qwen_image21_core faf_serve)
+
 add_custom_target(tools DEPENDS
     convert_qwen4exp
     convert_qwen4moe
     convert_mistral5
+    convert_qwen_image
     convert_ngram_table
     inspect_faf
     extract_faf_experts

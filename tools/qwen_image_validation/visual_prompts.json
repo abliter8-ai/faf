@@ -1,0 +1,44 @@
+[
+  {
+    "id": "vis_photo_irish",
+    "category": "photorealism",
+    "seed": 1001,
+    "prompt": "Photorealistic editorial photograph of a weathered blue hexagonal Irish road signpost reading \"Dún Laoghaire\" bolted to a mossy wooden post against dramatic Atlantic storm clouds, natural overcast daylight, 50mm lens, shallow depth of field."
+  },
+  {
+    "id": "vis_anatomy_hands",
+    "category": "human_anatomy",
+    "seed": 1002,
+    "prompt": "Close-up natural light studio portrait of an elderly Irish ceramicist holding a glazed stoneware mug with both hands, showing natural wrinkles, realistic skin texture, and anatomically correct five fingers on each hand."
+  },
+  {
+    "id": "vis_typography_harbor",
+    "category": "typography",
+    "seed": 1003,
+    "prompt": "Vintage painted wooden harbour sign mounted on a stone pier reading \"QUIET COVE HARBOR\" in crisp serif capital letters with subtle salt-air weathering, soft morning sunlight."
+  },
+  {
+    "id": "vis_spatial_books",
+    "category": "spatial_relationships",
+    "seed": 1004,
+    "prompt": "Clean overhead flat-lay photograph on a pale oak desk: exactly three hardcover books stacked on the left (red bottom, blue middle, green top), a white ceramic coffee cup centered to the right of the books, and a brass fountain pen lying diagonally below the cup."
+  },
+  {
+    "id": "vis_multilingual_jp",
+    "category": "multilingual_text",
+    "seed": 1005,
+    "prompt": "Warm evening photograph of a wooden noren curtain outside a Kyoto teahouse printed with the Japanese text \"静かな茶屋\" in crisp white brushwork, glowing paper lantern beside the sliding door."
+  },
+  {
+    "id": "vis_composition_cafe",
+    "category": "complex_composition",
+    "seed": 1006,
+    "prompt": "Architectural interior photograph of a sunlit corner cafe with black-and-white hexagonal floor tiles, two bentwood chairs at a round marble table, a framed botanical print on the sage-green wall, and rain streaks on the arched window overlooking a cobblestone street."
+  },
+  {
+    "id": "vis_transparency_badge",
+    "category": "transparency",
+    "seed": 1007,
+    "prompt": "Isolated glassmorphic red circular emblem badge containing a crisp white plus symbol, centered on a completely transparent background with clean anti-aliased edges and zero drop-shadow box."
+  }
+]
