@@ -88,6 +88,7 @@ struct Args {
     bool verify_det = false;
     bool profile = false;
     int64_t warm_repeats = 0;
+    int png_level = 1;
 };
 
 Args parse_args(int argc, char **argv) {
@@ -128,6 +129,7 @@ Args parse_args(int argc, char **argv) {
         else if (k == "--cond-cache-max-mb") a.cond_cache_max_mb = (size_t)std::stoull(need());
         else if (k == "--no-prefix-cache") a.no_prefix_cache = true;
         else if (k == "--warm-repeats") a.warm_repeats = std::stoll(need());
+        else if (k == "--png-level") a.png_level = std::stoi(need());
         else if (k == "--verify-det") a.verify_det = true;
         else if (k == "--profile") a.profile = true;
         else { std::fprintf(stderr, "unknown arg: %s\n", k.c_str()); std::exit(2); }
@@ -212,6 +214,7 @@ void write_profile_json(const std::string &path, const Args &a,
       << ", \"upsample_ms\": " << vp.upsample_ms << ", \"dup_up_ms\": " << vp.dup_up_ms
       << ", \"add_ms\": " << vp.add_ms << ", \"rgba_pack_ms\": " << vp.rgba_pack_ms << "\n";
     f << "  },\n";
+    f << "  \"png_level\": " << a.png_level << ",\n";
     f << "  \"png_save_ms\": " << png_save_ms << ",\n";
     f << "  \"memory_mb\": {\n";
     f << "    \"start_rss\": " << mem_start.rss_mb << ", \"start_hip_used\": " << mem_start.hip_used_mb << ",\n";
@@ -442,7 +445,7 @@ int main(int argc, char **argv) {
         if (!a.dump_rgba.empty()) write_bin(a.dump_rgba, rgba.data(), rgba.size());
 
         auto t_p0 = std::chrono::steady_clock::now();
-        bool ok = faf::QwenImage21VaeDecoder::save_png(a.out, rgba.data(), (int)a.res, (int)a.res);
+        bool ok = faf::QwenImage21VaeDecoder::save_png(a.out, rgba.data(), (int)a.res, (int)a.res, a.png_level);
         png_save_ms = ms_since(t_p0, std::chrono::steady_clock::now());
         FAF_CHECK(ok, "failed to write PNG: ", a.out);
 

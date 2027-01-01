@@ -122,6 +122,21 @@ QwenImage21Dit::QwenImage21Dit(const std::string &faf_path, int64_t max_prefix,
         b.proj = w_->qw(p + "img_mlp.proj.weight", {kInter, kD});
         b.out = w_->qw(p + "img_mlp.out.weight", {kD, kInter});
     }
+    // Lossless in-place Q8 RowMajor -> Panel16 reorder (-44 ms/image across expand_q8; 0-ULP exact, 0 extra steady VRAM).
+    {
+        std::vector<QWeightView *> p16_list;
+        p16_list.reserve((size_t)kLayers * 7);
+        for (auto &b : blocks_) {
+            p16_list.push_back(&b.to_q);
+            p16_list.push_back(&b.to_k);
+            p16_list.push_back(&b.to_v);
+            p16_list.push_back(&b.to_out);
+            p16_list.push_back(&b.gate_layer);
+            p16_list.push_back(&b.proj);
+            p16_list.push_back(&b.out);
+        }
+        repack_to_panel16(p16_list, "qwen_image21_dit");
+    }
 
     txt_norm_buf_ = DeviceBuffer<uint16_t>((size_t)(max_prefix_ * kD), "dit txt_norm");
     txt_h1_ = DeviceBuffer<uint16_t>((size_t)(max_prefix_ * kD), "dit txt_h1");
@@ -188,31 +203,34 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
     FAF_CHECK(P >= 1 && P <= max_prefix_, "DiT: prefix len ", P, " out of 1..", max_prefix_);
     FAF_CHECK(I >= 1 && I <= max_img_, "DiT: img tokens ", I, " out of 1..", max_img_);
 
-    // Build 3-axis RoPE positions on host (tiny ~50 KB): text = (p,p,p), image = (P, h - h/2, w - w/2)
+    // Build 3-axis RoPE positions & cos/sin tables once per (P, lh, lw); cached steps reuse rows [P, P+I).
     const int64_t M = use_prefix_cache ? I : (P + I);
     {
         ScopedGpuTimer tm(profile ? &profile->embed_pack_ms : nullptr, stream);
-        std::vector<float> pos_h((size_t)(M * 3));
-        if (!use_prefix_cache) {
+        if (last_rope_P_ != P || last_rope_lh_ != lh || last_rope_lw_ != lw) {
+            const int64_t full_M = P + I;
+            std::vector<float> pos_h((size_t)(full_M * 3));
             for (int64_t p = 0; p < P; ++p) {
                 pos_h[(size_t)(p * 3 + 0)] = (float)p;
                 pos_h[(size_t)(p * 3 + 1)] = (float)p;
                 pos_h[(size_t)(p * 3 + 2)] = (float)p;
             }
-        }
-        const int64_t img_off = use_prefix_cache ? 0 : P;
-        const float h_ctr = (float)(lh - lh / 2);
-        const float w_ctr = (float)(lw - lw / 2);
-        for (int64_t y = 0; y < lh; ++y) {
-            for (int64_t x = 0; x < lw; ++x) {
-                int64_t idx = (img_off + y * lw + x) * 3;
-                pos_h[(size_t)(idx + 0)] = (float)P;
-                pos_h[(size_t)(idx + 1)] = (float)y - h_ctr;
-                pos_h[(size_t)(idx + 2)] = (float)x - w_ctr;
+            const float h_ctr = (float)(lh - lh / 2);
+            const float w_ctr = (float)(lw - lw / 2);
+            for (int64_t y = 0; y < lh; ++y) {
+                for (int64_t x = 0; x < lw; ++x) {
+                    int64_t idx = (P + y * lw + x) * 3;
+                    pos_h[(size_t)(idx + 0)] = (float)P;
+                    pos_h[(size_t)(idx + 1)] = (float)y - h_ctr;
+                    pos_h[(size_t)(idx + 2)] = (float)x - w_ctr;
+                }
             }
+            FAF_HIP_CHECK(hipMemcpyAsync(pos3_.get(), pos_h.data(), (size_t)(full_M * 3) * sizeof(float),
+                                         hipMemcpyHostToDevice, stream), "dit pos3 H2D");
+            last_rope_P_ = P;
+            last_rope_lh_ = lh;
+            last_rope_lw_ = lw;
         }
-        FAF_HIP_CHECK(hipMemcpyAsync(pos3_.get(), pos_h.data(), (size_t)(M * 3) * sizeof(float),
-                                     hipMemcpyHostToDevice, stream), "dit pos3 H2D");
 
         // Pack latent -> img_in
         kernels::qi_pack_latent_bf16(z_nchw_dev, img_tok_.get(), kLatentCh, lh, lw, stream);
@@ -269,19 +287,23 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
             if (M >= 512 && b.to_q.bits == 8 && b.to_k.bits == 8 && b.to_v.bits == 8 &&
                 b.to_q.q8.G == 64 && b.to_k.q8.G == 64 && b.to_v.q8.G == 64) {
                 bool fq = false, fk = false, fv = false;
+                const float *pos_cur = pos3_.get() + (use_prefix_cache ? P * 3 : 0);
+                // Inline SFU cosf/sinf beat factored 28.7 KiB RoPE table on gfx1151 (2.929 vs 3.001 ms, -37 ms/image).
                 { ScopedGpuTimer tq(profile ? &profile->q_proj_ms : nullptr, stream);
                   fq = kernels::qi_linear_q8_norm_rope_3axis(
                       x_packed_.get(), b.to_q.q8.q, b.to_q.q8.scale, b.to_q.q8.minv,
-                      b.norm_q, pos3_.get(), rope_freqs_.get(), q_.get(), nullptr,
+                      b.norm_q, pos_cur, rope_freqs_.get(), q_.get(), nullptr,
                       expand_ws_.get(), kExpandWsQkvO, M, kD, kD, pref_rows, kRmsEps,
-                      b.to_q.q8.layout == WeightLayout::Panel16, stream, /*hkvd=*/true); }
+                      b.to_q.q8.layout == WeightLayout::Panel16, stream, /*hkvd=*/true,
+                      nullptr, nullptr, lh, lw); }
                 { ScopedGpuTimer tk(profile ? &profile->k_proj_ms : nullptr, stream);
                   fk = kernels::qi_linear_q8_norm_rope_3axis(
                       x_packed_.get(), b.to_k.q8.q, b.to_k.q8.scale, b.to_k.q8.minv,
-                      b.norm_k, pos3_.get(), rope_freqs_.get(), k_.get(),
+                      b.norm_k, pos_cur, rope_freqs_.get(), k_.get(),
                       save_ckv ? cache_k_[(size_t)i].get() : nullptr,
                       expand_ws_.get(), kExpandWsQkvO, M, kD, kD, pref_rows, kRmsEps,
-                      b.to_k.q8.layout == WeightLayout::Panel16, stream, /*hkvd=*/true); }
+                      b.to_k.q8.layout == WeightLayout::Panel16, stream, /*hkvd=*/true,
+                      nullptr, nullptr, lh, lw); }
                 { ScopedGpuTimer tv(profile ? &profile->v_proj_ms : nullptr, stream);
                   fv = kernels::qi_linear_q8_store_hkvd(
                       x_packed_.get(), b.to_v.q8.q, b.to_v.q8.scale, b.to_v.q8.minv,
@@ -301,7 +323,8 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
         if (!qk_roped) {
             ScopedGpuTimer tm(profile ? &profile->rope_ms : nullptr, stream);
             kernels::qi_qk_norm_rope_3axis_bf16(q_.get(), k_.get(), b.norm_q, b.norm_k,
-                                                pos3_.get(), M, kHeads, kRmsEps, kRopeTheta, stream);
+                                                pos3_.get() + (use_prefix_cache ? P * 3 : 0),
+                                                M, kHeads, kRmsEps, kRopeTheta, stream);
         }
         if (fill_prefix_cache && !use_prefix_cache && !qkv_hkvd) {
             FAF_HIP_CHECK(hipMemcpyAsync(cache_k_[(size_t)i].get(), k_.get(), (size_t)(P * kD) * 2,
@@ -455,17 +478,7 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
     {
         ScopedGpuTimer tm(profile ? &profile->final_proj_ms : nullptr, stream);
         kernels::linear_q8(t_silu_.get(), norm_out_w_.q8, out_norm_in_.get(), 1, Act::BF16, Act::BF16, stream);
-        std::vector<uint16_t> s_bf(kD);
-        std::vector<float> s_f32(kD);
-        FAF_HIP_CHECK(hipMemcpyAsync(s_bf.data(), out_norm_in_.get(), kD * 2, hipMemcpyDeviceToHost, stream), "out_norm");
-        FAF_HIP_CHECK(hipStreamSynchronize(stream), "sync out_norm");
-        for (int64_t j = 0; j < kD; ++j) {
-            uint32_t u = (uint32_t)s_bf[(size_t)j] << 16;
-            float f;
-            std::memcpy(&f, &u, 4);
-            s_f32[(size_t)j] = f;
-        }
-        FAF_HIP_CHECK(hipMemcpyAsync(norm_out_scale_.get(), s_f32.data(), kD * 4, hipMemcpyHostToDevice, stream), "scale H2D");
+        kernels::qi_bf16_to_f32(out_norm_in_.get(), norm_out_scale_.get(), kD, stream);
 
         const uint16_t *img_final = x_.get() + pref_rows * kD;
         kernels::qi_modulated_rmsnorm_bf16(img_final, norm_out_zero_.get(), norm_out_scale_.get(),

@@ -441,6 +441,11 @@ add_library(faf_qwen_image21_core STATIC
 faf_hip_sources(faf_qwen_image21_core kernels/qwen_image21.hip)
 target_include_directories(faf_qwen_image21_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(faf_qwen_image21_core PUBLIC faf_model faf_kernels faf_formats faf_runtime faf_stb_impl)
+find_library(FAF_ZLIB_NG_LIB z-ng)
+if(FAF_ZLIB_NG_LIB)
+    target_compile_definitions(faf_qwen_image21_core PRIVATE FAF_HAVE_ZLIB_NG=1)
+    target_link_libraries(faf_qwen_image21_core PUBLIC ${FAF_ZLIB_NG_LIB})
+endif()
 
 add_library(faf_qwen3vl_text STATIC
     runtime/qwen3vl_text.cpp

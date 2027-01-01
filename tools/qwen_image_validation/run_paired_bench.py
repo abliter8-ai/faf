@@ -80,7 +80,8 @@ def wait_settled_idle(max_wait_s: float = 10.0):
 
 
 def run_one(bin_name: str, prompt: str, seed: int, out_png: str, prefix_cache: bool = True,
-            cache_mode: str = "none", cache_dir: str = "/faf/qwen-image-phase0/fixtures_faf/bench_cond_cache") -> dict:
+            cache_mode: str = "none", cache_dir: str = "/faf/qwen-image-phase0/fixtures_faf/bench_cond_cache",
+            png_level: int | None = None) -> dict:
     samples = []
     stop_ev = threading.Event()
 
@@ -113,6 +114,8 @@ def run_one(bin_name: str, prompt: str, seed: int, out_png: str, prefix_cache: b
     ]
     if cache_mode in ("miss", "hit"):
         cmd += ["--cond-cache-dir", cache_dir, "--cond-cache-max-mb", "256"]
+    if png_level is not None:
+        cmd += ["--png-level", str(png_level)]
     if not prefix_cache:
         cmd.append("--no-prefix-cache")
 
@@ -127,15 +130,20 @@ def run_one(bin_name: str, prompt: str, seed: int, out_png: str, prefix_cache: b
         raise RuntimeError(f"{bin_name} failed ({res.returncode}): {res.stderr[-1500:]}")
 
     err = res.stderr
-    rec = {"bin": bin_name, "cache_mode": cache_mode, "wall_s": round(wall_s, 4), "seed": seed, "prefix_cache": prefix_cache}
+    rec = {"bin": bin_name, "cache_mode": cache_mode, "png_level": png_level, "wall_s": round(wall_s, 4), "seed": seed, "prefix_cache": prefix_cache}
     mc = re.search(r"cond_cache=(hit|miss).*?\(([\d.]+)\s*ms", err)
+    ms = re.search(r"cond_cache=stored.*?\(([\d.]+)\s*ms", err)
     if mc:
+        lookup_ms = float(mc.group(2))
+        store_ms = float(ms.group(1)) if ms else 0.0
         rec["cond_cache_status"] = mc.group(1)
-        rec["cond_cache_ms"] = float(mc.group(2))
+        rec["cond_cache_lookup_ms"] = lookup_ms
+        rec["cond_cache_store_ms"] = store_ms
+        rec["cond_cache_ms"] = round(lookup_ms + store_ms, 3)
+        rec["cond_cache_s"] = round((lookup_ms + store_ms) / 1000.0, 4)
         if mc.group(1) == "hit":
             rec["enc_load_s"] = 0.0
             rec["enc_fwd_s"] = 0.0
-            rec["cond_cache_s"] = round(float(mc.group(2)) / 1000.0, 4)
     m = re.search(r"\(load ([\d.]+)s, fwd ([\d.]+)s\)", err)
     if m:
         rec["enc_load_s"] = float(m.group(1)); rec["enc_fwd_s"] = float(m.group(2))
@@ -183,12 +191,13 @@ def main():
     ap.add_argument("--out-json", required=True)
     args = ap.parse_args()
 
-    # Each spec in --bins may be "binary" (cache_mode=none) or "binary:miss" / "binary:hit".
-    def parse_spec(s: str) -> tuple[str, str]:
-        if ":" in s:
-            b, m = s.split(":", 1)
-            return b, m
-        return s, "none"
+    # Each spec in --bins may be "binary", "binary:miss|hit|none", or "binary:miss|hit|none:l<0-9>".
+    def parse_spec(s: str) -> tuple[str, str, int | None]:
+        parts = s.split(":")
+        b = parts[0]
+        cm = parts[1] if len(parts) >= 2 and parts[1] else "none"
+        pl = int(parts[2][1:]) if len(parts) >= 3 and parts[2].startswith("l") else None
+        return b, cm, pl
     specs = args.bins
 
     prompt_fixed = (
@@ -210,7 +219,7 @@ def main():
     import hashlib
     bin_sha256 = {}
     for s in specs:
-        b, _ = parse_spec(s)
+        b, _, _ = parse_spec(s)
         bp = Path("/home/abliter8/faf/qwen-image-phase0") / b
         if bp.exists():
             bin_sha256[b] = hashlib.sha256(bp.read_bytes()).hexdigest()
@@ -219,10 +228,10 @@ def main():
 
     # 1 cold + 1 warmup per spec (also primes cache for :hit specs!)
     for s in specs:
-        b, cm = parse_spec(s)
+        b, cm, pl = parse_spec(s)
         print(f"[COLD] {s}", flush=True)
         r = run_one(b, prompt_fixed, 42, f"/faf/qwen-image-phase0/fixtures_faf/bench_{s.replace(':','_')}_cold.png",
-                    cache_mode=cm, cache_dir=args.cond_cache_dir)
+                    cache_mode=cm, cache_dir=args.cond_cache_dir, png_level=pl)
         r["spec"] = s
         report["cold"][s] = r
         print(f"  wall={r['wall_s']}s proc={r.get('proc_total_s')}s active={r.get('active_gen_s')}s "
@@ -235,9 +244,9 @@ def main():
     for rd in range(args.rounds):
         order = specs if rd % 2 == 0 else list(reversed(specs))
         for s in order:
-            b, cm = parse_spec(s)
+            b, cm, pl = parse_spec(s)
             r = run_one(b, prompt_fixed, 42, f"/faf/qwen-image-phase0/fixtures_faf/bench_{s.replace(':','_')}_rep.png",
-                        cache_mode=cm, cache_dir=args.cond_cache_dir)
+                        cache_mode=cm, cache_dir=args.cond_cache_dir, png_level=pl)
             r["spec"] = s; r["phase"] = "warm_repeated"; r["round"] = rd
             rep_by_spec[s].append(r); report["raw"].append(r)
             print(f"[REP r{rd}] {s}: wall={r['wall_s']}s proc={r.get('proc_total_s')}s active={r.get('active_gen_s')}s "
@@ -251,11 +260,11 @@ def main():
         p = changed_prompts[rd]
         order = specs if rd % 2 == 0 else list(reversed(specs))
         for s in order:
-            b, cm = parse_spec(s)
+            b, cm, pl = parse_spec(s)
             if cm == "hit":
                 continue
             r = run_one(b, p, 1000 + rd, f"/faf/qwen-image-phase0/fixtures_faf/bench_{s.replace(':','_')}_chg.png",
-                        cache_mode=cm, cache_dir=args.cond_cache_dir)
+                        cache_mode=cm, cache_dir=args.cond_cache_dir, png_level=pl)
             r["spec"] = s; r["phase"] = "warm_changed"; r["round"] = rd
             chg_by_spec[s].append(r); report["raw"].append(r)
             print(f"[CHG r{rd}] {s}: wall={r['wall_s']}s proc={r.get('proc_total_s')}s active={r.get('active_gen_s')}s "
@@ -265,23 +274,32 @@ def main():
     for s in specs:
         s_act = summarize(rep_by_spec[s], "active_gen_s")
         s_prc = summarize(rep_by_spec[s], "proc_total_s")
+        s_wal = summarize(rep_by_spec[s], "wall_s")
         s_dit = summarize(rep_by_spec[s], "dit_run_s")
         s_vae = summarize(rep_by_spec[s], "vae_run_s")
+        s_png = summarize(rep_by_spec[s], "png_s")
+        s_cc  = summarize(rep_by_spec[s], "cond_cache_ms")
         s_clk = summarize(rep_by_spec[s], "avg_sclk_mhz")
         s_tmp = summarize(rep_by_spec[s], "max_edge_temp_c")
         report["warm_repeated"][s] = {
-            "active_gen_s": s_act, "proc_total_s": s_prc, "dit_run_s": s_dit, "vae_run_s": s_vae,
+            "active_gen_s": s_act, "proc_total_s": s_prc, "wall_s": s_wal,
+            "dit_run_s": s_dit, "vae_run_s": s_vae, "png_s": s_png, "cond_cache_ms": s_cc,
             "avg_sclk_mhz": s_clk, "max_edge_temp_c": s_tmp,
         }
         if chg_by_spec[s]:
             report["warm_changed"][s] = {
                 "active_gen_s": summarize(chg_by_spec[s], "active_gen_s"),
+                "proc_total_s": summarize(chg_by_spec[s], "proc_total_s"),
+                "wall_s": summarize(chg_by_spec[s], "wall_s"),
                 "dit_run_s": summarize(chg_by_spec[s], "dit_run_s"),
                 "vae_run_s": summarize(chg_by_spec[s], "vae_run_s"),
+                "png_s": summarize(chg_by_spec[s], "png_s"),
+                "cond_cache_ms": summarize(chg_by_spec[s], "cond_cache_ms"),
             }
         print(f"  {s}: active med={s_act['median']}s [{s_act['min']}..{s_act['max']}] | "
-              f"proc med={s_prc['median']}s | dit med={s_dit['median']}s | vae med={s_vae['median']}s | "
-              f"sclk med={s_clk.get('median')}MHz | temp max={s_tmp.get('max')}C", flush=True)
+              f"proc med={s_prc['median']}s | wall med={s_wal['median']}s | "
+              f"dit med={s_dit['median']}s | vae med={s_vae['median']}s | png med={s_png['median']}s | "
+              f"cc med={s_cc.get('median')}ms | sclk med={s_clk.get('median')}MHz | temp max={s_tmp.get('max')}C", flush=True)
 
     Path(args.out_json).write_text(json.dumps(report, indent=2))
     print(f"Wrote {args.out_json}", flush=True)

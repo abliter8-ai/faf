@@ -38,8 +38,8 @@ public:
                                      VaeProfile *profile = nullptr,
                                      std::vector<float> *denorm_out_host = nullptr);
 
-    // Helper: write RGBA buffer as PNG via stb_image_write.h.
-    static bool save_png(const std::string &path, const uint8_t *rgba, int width, int height);
+    // Helper: write RGBA buffer as lossless PNG via zlib (default level=1 compressed; 0 = stored fast option).
+    static bool save_png(const std::string &path, const uint8_t *rgba, int width, int height, int compression_level = 1);
 
     static constexpr float kRmsEps = 1e-12f;  // matches F.normalize(..., eps=1e-12) * sqrt(C)
 

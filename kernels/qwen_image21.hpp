@@ -41,8 +41,15 @@ void qi_modnorm_pack_f16_d4096(const uint16_t *x, const float *scale_p, const fl
 
 // Precompute 64 3-axis RoPE frequencies on GPU (matches norm_and_rope_head_3axis powf bit-for-bit).
 void qi_init_rope_freqs_3axis(float *freqs64, float theta, hipStream_t stream);
+// Precompute factored L1-resident 3-axis RoPE (cos,sin) float2 tables once per (P, lh, lw):
+//   p_cs  [P * 64] float2 (text rows 0..P-1)
+//   hw_cs [8 + lh*28 + lw*28] float2 (28.7 KiB at 1024x1024; 100% L1-resident for cached steps!)
+void qi_build_rope_factored_3axis(int64_t P, int64_t lh, int64_t lw, const float *freqs64,
+                                  float *p_cs, float *hw_cs, hipStream_t stream);
+// Cast BF16 vector -> FP32 on GPU (avoids blocking D2H+sync+H2D on norm_out_scale).
+void qi_bf16_to_f32(const uint16_t *src, float *dst, int64_t n, hipStream_t stream);
 
-// Fused Q8 G64 strip-expand WMMA + per-head RMSNorm(128) + 3-axis RoPE (precomputed freqs[64]).
+// Fused Q8 G64 strip-expand WMMA + per-head RMSNorm(128) + 3-axis RoPE (factored L1 tables or pos3/freqs64 fallback).
 // Eliminates the full-matrix Q/K read/write pass (~32.8 GB/image). Optionally mirrors [0, P) into cache_out.
 bool qi_linear_q8_norm_rope_3axis(const uint16_t *x_packed,
                                   const uint8_t *w_q, const uint16_t *w_s, const uint16_t *w_m,
@@ -50,7 +57,9 @@ bool qi_linear_q8_norm_rope_3axis(const uint16_t *x_packed,
                                   uint16_t *out, uint16_t *cache_out,
                                   uint16_t *expand_ws, size_t expand_ws_bytes,
                                   int64_t M, int64_t N, int64_t K, int64_t prefix_len,
-                                  float eps, bool panel16, hipStream_t stream, bool hkvd = false);
+                                  float eps, bool panel16, hipStream_t stream, bool hkvd = false,
+                                  const float *p_cs = nullptr, const float *hw_cs = nullptr,
+                                  int64_t rope_lh = 0, int64_t rope_lw = 0);
 
 // Fused Q8 G64 strip-expand WMMA storing [H, M, 128] contiguous heads (and optional [H, P, 128] cache_v mirror).
 bool qi_linear_q8_store_hkvd(const uint16_t *x_packed,
@@ -220,24 +229,38 @@ void vae_softmax_sum3_bf16x2(const float *s1, const float *s2, const float *s3,
 void vae_scatter_sum3_f32(const float *o1, const float *o2, const float *o3, float *out,
                           int64_t C, int64_t HW, int64_t m0, int64_t M_strip, hipStream_t stream);
 
-// 2x nearest spatial upsample [C, H, W] -> [C, 2H, 2W].
+// 2x nearest spatial upsample [C, H, W] -> [C, 2H, 2W] (and H-strip variant for low-VRAM fused s3up+s4).
 void vae_upsample2x_f32(const float *x, float *out, int64_t C, int64_t H, int64_t W, hipStream_t stream);
+void vae_upsample2x_strip_f32(const float *x, float *out, int64_t C, int64_t H_src,
+                              int64_t y_src0, int64_t H_strip, int64_t W, hipStream_t stream);
 
 // Exact DupUp3D residual shortcut (T=1, first_chunk=true, factor_s=2) fused into out += shortcut(x).
 void vae_dup_up2x_add_f32(const float *x, float *out, int64_t Cin, int64_t Cout,
                           int64_t H, int64_t W, int64_t factor_t, hipStream_t stream);
+void vae_dup_up2x_add_strip_f32(const float *x, float *out, int64_t Cin, int64_t Cout,
+                                int64_t H_src, int64_t y_src0, int64_t H_strip, int64_t W,
+                                int64_t factor_t, hipStream_t stream);
+// Fused DupUp3D shortcut (updates upc in-place) + next stage RMSNorm+SiLU (0-ULP; avoids re-reading upc).
+void vae_dup_up2x_add_rmsnorm_2d_f32(const float *stage_in, float *upc,
+                                     const float *gamma, float *norm_out,
+                                     int64_t Cin, int64_t Cout, int64_t H_src,
+                                     int64_t y_src0, int64_t H_strip, int64_t W_src,
+                                     int64_t factor_t, float eps, hipStream_t stream);
 
 // Residual add: out[i] = a[i] + b[i].
 void vae_add_f32(const float *a, const float *b, float *out, int64_t n, hipStream_t stream);
-// Fused residual add + 1-pass channel RMSNorm (C=144, 288): sum_out = a + b, norm_out = rmsnorm(sum_out, gamma).
+// Fused residual add + channel RMSNorm (1-pass for C=144/288, exact sequential 2-pass float4 for other C).
 void vae_add_rmsnorm_2d_f32(const float *a, const float *b, float *sum_out,
                             const float *gamma, float *norm_out,
-                            int64_t C, int64_t H, int64_t W, float eps, bool apply_silu, hipStream_t stream);
+                            int64_t C, int64_t H, int64_t W, float eps, bool apply_silu, hipStream_t stream,
+                            bool write_sum = true);
 
 // Middle block single-head spatial self-attention: qkv [3*C, H*W] -> out [C, H*W] (FP32).
 void vae_mid_attn_f32(const float *qkv, float *out, int64_t C, int64_t HW, hipStream_t stream);
 
-// Convert NCHW [4, H, W] FP32 [-1, 1] -> interleaved RGBA uint8 [H, W, 4].
+// Convert NCHW [4, H, W] FP32 [-1, 1] -> interleaved RGBA uint8 [H, W, 4] (and H-strip variant).
 void vae_nchw_to_rgba_u8(const float *x, uint8_t *rgba, int64_t H, int64_t W, hipStream_t stream);
+void vae_nchw_to_rgba_u8_strip(const float *x, uint8_t *rgba, int64_t H_src, int64_t y_src0,
+                               int64_t H_out, int64_t y_dst0, int64_t W, hipStream_t stream);
 
 }  // namespace faf::kernels

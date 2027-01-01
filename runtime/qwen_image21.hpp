@@ -130,6 +130,7 @@ private:
     DeviceBuffer<uint16_t> t_freq_, t_h1_, t_emb_, t_silu_, mod_raw_;
     DeviceBuffer<uint16_t> final_norm_buf_, final_proj_buf_, out_norm_in_;
     DeviceBuffer<float> pos3_, rope_freqs_, s1i_, g1i_, s2i_, g2i_, s1p_, g1p_, s2p_, g2p_;
+    int64_t last_rope_P_ = -1, last_rope_lh_ = -1, last_rope_lw_ = -1;
     DeviceBuffer<float> norm_out_mod_, norm_out_scale_, norm_out_zero_;
     // Prefix KV cache per block [max_prefix, H, 128]
     std::vector<DeviceBuffer<uint16_t>> cache_k_, cache_v_;

@@ -1,0 +1,23 @@
+{
+  "res": 1024, "steps": 8, "mu": 0.69, "prefix_cache": true, "cond_cache": "hit", "cond_cache_key": "35045ead63eb7e3101a8abe107834313eb6f2cb3f28fba5c5d7b2c9bf6ab4b6e", "cond_cache_ms": 7.92052,
+  "encoder_load_ms": 0,
+  "encoder_forward_ms": 0,
+  "dit_load_ms": 3291,
+  "dit": {
+    "total_ms": 13826.8, "step0_ms": 1800.53, "cached_steps_ms": 12026.2,
+    "embed_pack_ms": 27.5482, "norm_ms": 3.13442, "attn_proj_ms": 3278.28, "rope_ms": 0, "attn_ms": 3235.51, "ffn_ms": 7103.77, "residual_ms": 145.242, "final_proj_ms": 14.4368, "euler_ms": 0.091004
+  },
+  "vae_load_ms": 322.785,
+  "vae": {
+    "total_ms": 1103.03, "denorm_ms": 0.469025, "conv1x1_ms": 32.5935, "conv1x1_calls": 7, "conv3x3_ms": 784.916, "conv3x3_calls": 48, "norm_ms": 43.4159, "mid_attn_ms": 19.2316, "upsample_ms": 11.8662, "dup_up_ms": 44.899, "add_ms": 69.3863, "rgba_pack_ms": 0.085205
+  },
+  "png_level": 1,
+  "png_save_ms": 22.5093,
+  "memory_mb": {
+    "start_rss": 154.828, "start_hip_used": 88369.3,
+    "post_enc_rss": 163.172, "post_enc_hip_used": 88379.3,
+    "post_dit_rss": 233.508, "post_dit_hip_used": 96516.3,
+    "post_vae_rss": 255.812, "post_vae_hip_used": 89467.7,
+    "peak_hwm": 771.086, "hip_total": 126976
+  }
+}
