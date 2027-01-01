@@ -1,0 +1,70 @@
+{
+  "all_ok": true,
+  "cases": [
+    {
+      "tag": "p33",
+      "lat_eq": true,
+      "rgba_eq": true,
+      "on": {
+        "lat": "e20acf0b4d9845921bdb2a9e098cf88ad11a9fc9bd87cffa780e82b75cac370b",
+        "rgba": "020b7610fccdd5a9ba8790dc511d5cb383a4d7b4dd72ceaa86905bfb0718f56e"
+      },
+      "off": {
+        "lat": "e20acf0b4d9845921bdb2a9e098cf88ad11a9fc9bd87cffa780e82b75cac370b",
+        "rgba": "020b7610fccdd5a9ba8790dc511d5cb383a4d7b4dd72ceaa86905bfb0718f56e"
+      }
+    },
+    {
+      "tag": "p48",
+      "lat_eq": true,
+      "rgba_eq": true,
+      "on": {
+        "lat": "e220e7b7e348e698c4c04d363cf87a4e28fa8fea4d966af15976ff8c0ab0d099",
+        "rgba": "3ddfc9b9fc6f3f94ac069d2a5e95b244dc9809d824c9a88a9803916b46028789"
+      },
+      "off": {
+        "lat": "e220e7b7e348e698c4c04d363cf87a4e28fa8fea4d966af15976ff8c0ab0d099",
+        "rgba": "3ddfc9b9fc6f3f94ac069d2a5e95b244dc9809d824c9a88a9803916b46028789"
+      }
+    },
+    {
+      "tag": "p63",
+      "lat_eq": true,
+      "rgba_eq": true,
+      "on": {
+        "lat": "8f29e37a83b44fca3cd3c8cc93ad3096863bd667b680a81e83f12b8ec3712f89",
+        "rgba": "60f989aa74daf87a8c406ddaeb9cfef196e585bbcef390f11f3064706dab038e"
+      },
+      "off": {
+        "lat": "8f29e37a83b44fca3cd3c8cc93ad3096863bd667b680a81e83f12b8ec3712f89",
+        "rgba": "60f989aa74daf87a8c406ddaeb9cfef196e585bbcef390f11f3064706dab038e"
+      }
+    },
+    {
+      "tag": "p64",
+      "lat_eq": true,
+      "rgba_eq": true,
+      "on": {
+        "lat": "272a451b11619bf93a6cae715f4c0a61413f50faac7624a92e89ca73b6f3e50c",
+        "rgba": "ccbba8fb2c7323a1533121d97a6409d554f6a7af7c14bb53959cb7385308faa3"
+      },
+      "off": {
+        "lat": "272a451b11619bf93a6cae715f4c0a61413f50faac7624a92e89ca73b6f3e50c",
+        "rgba": "ccbba8fb2c7323a1533121d97a6409d554f6a7af7c14bb53959cb7385308faa3"
+      }
+    },
+    {
+      "tag": "p65",
+      "lat_eq": true,
+      "rgba_eq": true,
+      "on": {
+        "lat": "62a871b68b7b0d0c5ee9340890a945d1bd9a975623361435c9db1277c83174c1",
+        "rgba": "5b0f48bbf81d484d5d1f8e2ab7808519e2b4ef51497f15507ce3033efc53a395"
+      },
+      "off": {
+        "lat": "62a871b68b7b0d0c5ee9340890a945d1bd9a975623361435c9db1277c83174c1",
+        "rgba": "5b0f48bbf81d484d5d1f8e2ab7808519e2b4ef51497f15507ce3033efc53a395"
+      }
+    }
+  ]
+}

@@ -50,7 +50,15 @@ bool qi_linear_q8_norm_rope_3axis(const uint16_t *x_packed,
                                   uint16_t *out, uint16_t *cache_out,
                                   uint16_t *expand_ws, size_t expand_ws_bytes,
                                   int64_t M, int64_t N, int64_t K, int64_t prefix_len,
-                                  float eps, bool panel16, hipStream_t stream);
+                                  float eps, bool panel16, hipStream_t stream, bool hkvd = false);
+
+// Fused Q8 G64 strip-expand WMMA storing [H, M, 128] contiguous heads (and optional [H, P, 128] cache_v mirror).
+bool qi_linear_q8_store_hkvd(const uint16_t *x_packed,
+                             const uint8_t *w_q, const uint16_t *w_s, const uint16_t *w_m,
+                             uint16_t *out, uint16_t *cache_out,
+                             uint16_t *expand_ws, size_t expand_ws_bytes,
+                             int64_t M, int64_t N, int64_t K, int64_t prefix_len,
+                             bool panel16, hipStream_t stream);
 
 // Fused Q8 G64 strip-expand WMMA + in-place gated residual: x[m,n] = bf16(x[m,n] + gate[m,n] * bf16(y[m,n])).
 // Eliminates proj_out_ and mlp_out_ intermediate DRAM round-trips (~32.3 GB/image).
@@ -135,6 +143,12 @@ void qi_flash_attn_8w_pack_f16_bf16x2(const uint16_t *q, const uint16_t *k, cons
                                       uint16_t *prefix_tmp_bf16, uint16_t *x_packed_out,
                                       int64_t prefix_len, int64_t img_len, int64_t H,
                                       bool prefix_cached, hipStream_t stream);
+// Same exact bf16x2 FlashAttention-2 reading contiguous [H, KV, 128] Q/K/V and [H, P, 128] cache_k/v.
+void qi_flash_attn_8w_pack_f16_hkvd_bf16x2(const uint16_t *q, const uint16_t *k, const uint16_t *v,
+                                           const uint16_t *cache_k, const uint16_t *cache_v,
+                                           uint16_t *prefix_tmp_bf16, uint16_t *x_packed_out,
+                                           int64_t prefix_len, int64_t img_len, int64_t H,
+                                           bool prefix_cached, hipStream_t stream);
 
 // Pack NCHW [64, H, W] FP32 -> [H*W, 64] BF16 and unpack back.
 void qi_pack_latent_bf16(const float *z_nchw, uint16_t *tok_bf16, int64_t C, int64_t H, int64_t W,
@@ -215,6 +229,10 @@ void vae_dup_up2x_add_f32(const float *x, float *out, int64_t Cin, int64_t Cout,
 
 // Residual add: out[i] = a[i] + b[i].
 void vae_add_f32(const float *a, const float *b, float *out, int64_t n, hipStream_t stream);
+// Fused residual add + 1-pass channel RMSNorm (C=144, 288): sum_out = a + b, norm_out = rmsnorm(sum_out, gamma).
+void vae_add_rmsnorm_2d_f32(const float *a, const float *b, float *sum_out,
+                            const float *gamma, float *norm_out,
+                            int64_t C, int64_t H, int64_t W, float eps, bool apply_silu, hipStream_t stream);
 
 // Middle block single-head spatial self-attention: qkv [3*C, H*W] -> out [C, H*W] (FP32).
 void vae_mid_attn_f32(const float *qkv, float *out, int64_t C, int64_t HW, hipStream_t stream);
