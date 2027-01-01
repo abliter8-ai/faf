@@ -196,7 +196,12 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
                                       float sigma, int64_t lh, int64_t lw, bool use_prefix_cache,
                                       bool fill_prefix_cache, float *v_out_nchw_dev, hipStream_t stream,
                                       DitProfile *profile,
-                                      std::vector<uint16_t> *block0_out_host) {
+                                      std::vector<uint16_t> *block0_out_host,
+                                      int64_t step_idx,
+                                      int64_t block_yield_group,
+                                      const std::function<void(int64_t step, int64_t block_end, int64_t total_blocks)> *block_yield_cb,
+                                      hipEvent_t yield_event,
+                                      const std::atomic<bool> *cancel) {
     const int64_t P = cond.rows;
     const int64_t I = lh * lw;
     FAF_CHECK(cond.cols == kD, "DiT: expected conditioning dim ", kD, ", got ", cond.cols);
@@ -491,6 +496,17 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
                                          hipMemcpyDeviceToHost, stream), "block0 D2H");
             FAF_HIP_CHECK(hipStreamSynchronize(stream), "block0 sync");
         }
+        if (block_yield_group > 0 && block_yield_cb && *block_yield_cb &&
+            (((i + 1) % block_yield_group) == 0) && (i + 1 < kLayers)) {
+            if (yield_event != nullptr) {
+                FAF_HIP_CHECK(hipEventRecord(yield_event, stream), "block yield event record");
+                FAF_HIP_CHECK(hipEventSynchronize(yield_event), "block yield event sync");
+            } else {
+                FAF_HIP_CHECK(hipStreamSynchronize(stream), "block yield stream sync");
+            }
+            (*block_yield_cb)(step_idx, i + 1, kLayers);
+            if (cancel && cancel->load()) return;
+        }
     }
 
     // LastLayer (scale only, no shift): silu(temb[0]) -> norm_out.linear -> scale -> proj_out
@@ -530,6 +546,15 @@ DeviceBuffer<float> QwenImage21Dit::sample(const ConditioningInput &cond, const 
     if (trace) trace->sigmas = sigmas;
     if (profile) profile->steps = job.steps;
 
+    hipEvent_t yield_ev = nullptr;
+    if (job.block_yield_group > 0 && job.block_yield_cb) {
+        FAF_HIP_CHECK(hipEventCreateWithFlags(&yield_ev, hipEventDisableTiming), "yield event create");
+    }
+    struct YieldEvGuard {
+        hipEvent_t ev = nullptr;
+        ~YieldEvGuard() { if (ev != nullptr) (void)hipEventDestroy(ev); }
+    } yield_ev_guard{yield_ev};
+
     double t_all = 0.0;
     {
         ScopedGpuTimer tm_all(profile ? &t_all : nullptr, stream);
@@ -543,7 +568,11 @@ DeviceBuffer<float> QwenImage21Dit::sample(const ConditioningInput &cond, const 
                 std::vector<uint16_t> *b0_ptr = (s == 0 && trace) ? &trace->block0_out_bf16 : nullptr;
                 forward_velocity(cond, z.get(), sigmas[(size_t)s], lh, lw,
                                  /*use_prefix_cache=*/cached, /*fill_prefix_cache=*/fill,
-                                 v.get(), stream, profile, b0_ptr);
+                                 v.get(), stream, profile, b0_ptr,
+                                 s, job.block_yield_group,
+                                 job.block_yield_cb ? &job.block_yield_cb : nullptr,
+                                 yield_ev, job.cancel);
+                if (job.cancel && job.cancel->load()) break;
                 if (s == 0 && trace) {
                     trace->block0_rows = cond.rows + lh * lw;
                     trace->step0_vel_f32.resize((size_t)n);

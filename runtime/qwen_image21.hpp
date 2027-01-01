@@ -28,6 +28,8 @@ struct ImageJob {
     bool use_prefix_cache = true;  // lock explicitly across regression runs
     const std::atomic<bool> *cancel = nullptr;
     std::function<void(int64_t step, int64_t total_steps)> yield_cb = nullptr;
+    int64_t block_yield_group = 0;  // 0 = disabled (step-only yield_cb); >0 = yield every N DiT blocks via HIP event
+    std::function<void(int64_t step, int64_t block_end, int64_t total_blocks)> block_yield_cb = nullptr;
 };
 
 struct DitProfile {
@@ -86,7 +88,12 @@ public:
                           float sigma, int64_t lh, int64_t lw, bool use_prefix_cache,
                           bool fill_prefix_cache, float *v_out_nchw_dev, hipStream_t stream,
                           DitProfile *profile = nullptr,
-                          std::vector<uint16_t> *block0_out_host = nullptr);
+                          std::vector<uint16_t> *block0_out_host = nullptr,
+                          int64_t step_idx = 0,
+                          int64_t block_yield_group = 0,
+                          const std::function<void(int64_t step, int64_t block_end, int64_t total_blocks)> *block_yield_cb = nullptr,
+                          hipEvent_t yield_event = nullptr,
+                          const std::atomic<bool> *cancel = nullptr);
 
     static constexpr int64_t kLayers = 32;
     static constexpr int64_t kD = 4096;

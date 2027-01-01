@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <thread>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -147,6 +148,13 @@ struct Args {
     int64_t idle_unload_s = 0;
     int64_t warm_repeats = 0;
     int png_level = 1;
+    std::string coop_ctrl_path;
+    int64_t coop_block_group = 0;       // 0 = step-only ImageJob::yield_cb; 1/2/4 = intra-32-block yields
+    int64_t coop_stale_ms = 1500;       // ignore control file if heartbeat older than this
+    int64_t coop_max_pause_ms = 600;    // max pause per single yield boundary
+    int64_t coop_max_job_pause_ms = 12000; // max cumulative pause per image job
+    int64_t coop_active_sleep_ms = 40;  // minimum yield gap while live voice is active
+    int64_t coop_poll_ms = 15;          // poll interval while waiting
 };
 
 Args parse_args(int argc, char **argv) {
@@ -195,12 +203,20 @@ Args parse_args(int argc, char **argv) {
         else if (k == "--keep-vae-pool") { a.keep_vae_pool_set = true; a.keep_vae_pool = true; }
         else if (k == "--no-keep-vae-pool") { a.keep_vae_pool_set = true; a.keep_vae_pool = false; }
         else if (k == "--idle-unload-s") a.idle_unload_s = std::stoll(need());
+        else if (k == "--coop-ctrl-path") a.coop_ctrl_path = need();
+        else if (k == "--coop-block-group") a.coop_block_group = std::stoll(need());
+        else if (k == "--coop-stale-ms") a.coop_stale_ms = std::stoll(need());
+        else if (k == "--coop-max-pause-ms") a.coop_max_pause_ms = std::stoll(need());
+        else if (k == "--coop-max-job-pause-ms") a.coop_max_job_pause_ms = std::stoll(need());
+        else if (k == "--coop-active-sleep-ms") a.coop_active_sleep_ms = std::stoll(need());
+        else if (k == "--coop-poll-ms") a.coop_poll_ms = std::stoll(need());
         else { std::fprintf(stderr, "unknown arg: %s\n", k.c_str()); std::exit(2); }
     }
     FAF_CHECK(!a.vae.empty(), "--vae required");
     if (a.decode_latent.empty()) FAF_CHECK(!a.dit.empty(), "--dit required unless --decode-latent is set");
     FAF_CHECK(a.res % 16 == 0 && a.res >= 64 && a.res <= 1024, "--res must be multiple of 16 in [64, 1024]");
     FAF_CHECK(a.idle_unload_s >= 0, "--idle-unload-s must be >= 0");
+    FAF_CHECK(a.coop_block_group >= 0 && a.coop_block_group <= 32, "--coop-block-group must be in [0, 32]");
     if ((a.serve_jsonl || !a.listen.empty()) && !a.keep_vae_pool_set) {
         a.keep_vae_pool = true;  // IP-003 approved default in persistent mode
     }
@@ -331,6 +347,9 @@ struct GenResult {
     double enc_load_ms = 0.0, enc_fwd_ms = 0.0;
     double dit_load_ms = 0.0, vae_load_ms = 0.0;
     double dit_ms = 0.0, vae_ms = 0.0, png_ms = 0.0, total_ms = 0.0;
+    int64_t yield_count = 0;
+    double yield_wait_ms = 0.0;
+    double max_block_ms = 0.0;
     bool reloaded = false;
     bool pool_released = false;
     size_t png_bytes = 0;
@@ -543,11 +562,83 @@ public:
             job.mu = req.mu;
             job.seed = req.seed;
             job.use_prefix_cache = req.prefix_cache;
+            std::atomic<bool> job_cancel{g_stop != 0};
+            job.cancel = &job_cancel;
+
+            auto last_yield_t = std::chrono::steady_clock::now();
+            double total_paused_ms = 0.0;
+            auto read_coop_live_active = [&]() -> bool {
+                if (cfg_.coop_ctrl_path.empty()) return false;
+                std::ifstream f(cfg_.coop_ctrl_path);
+                if (!f) return false;
+                std::ostringstream ss;
+                ss << f.rdbuf();
+                std::string raw = ss.str();
+                if (raw.empty()) return false;
+                try {
+                    auto j = faf::json::Value::parse(raw);
+                    const auto *hb = j.find("heartbeat_unix_ms");
+                    const auto *act = j.find("live_active");
+                    if (!hb || !act || !act->is_bool()) return false;
+                    int64_t hb_ms = hb->is_int() ? hb->as_int("heartbeat_unix_ms") : (int64_t)hb->as_double("heartbeat_unix_ms");
+                    int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count();
+                    if (now_ms - hb_ms > cfg_.coop_stale_ms || hb_ms - now_ms > cfg_.coop_stale_ms) return false;
+                    return act->as_bool("live_active");
+                } catch (...) {
+                    return false;  // malformed control file -> fail open (never hang image gen)
+                }
+            };
+            auto do_coop_yield = [&]() {
+                auto now = std::chrono::steady_clock::now();
+                double seg_ms = ms_since(last_yield_t, now);
+                if (seg_ms > res.max_block_ms) res.max_block_ms = seg_ms;
+                if (g_stop) job_cancel.store(true);
+                if (cfg_.coop_ctrl_path.empty() || g_stop) {
+                    last_yield_t = now;
+                    return;
+                }
+                ++res.yield_count;
+                if (total_paused_ms >= (double)cfg_.coop_max_job_pause_ms) {
+                    last_yield_t = std::chrono::steady_clock::now();
+                    return;
+                }
+                bool active = read_coop_live_active();
+                if (active) {
+                    auto p0 = std::chrono::steady_clock::now();
+                    int64_t min_ms = std::min(cfg_.coop_active_sleep_ms, cfg_.coop_max_pause_ms);
+                    if (min_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(min_ms));
+                    // Wait slightly longer while live voice stays busy, bounded by per-yield & per-job caps.
+                    while (!g_stop &&
+                           ms_since(p0, std::chrono::steady_clock::now()) < (double)cfg_.coop_max_pause_ms &&
+                           (total_paused_ms + ms_since(p0, std::chrono::steady_clock::now())) < (double)cfg_.coop_max_job_pause_ms) {
+                        if (!read_coop_live_active()) break;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(std::max<int64_t>(1, cfg_.coop_poll_ms)));
+                    }
+                    double paused = ms_since(p0, std::chrono::steady_clock::now());
+                    total_paused_ms += paused;
+                    res.yield_wait_ms += paused;
+                }
+                last_yield_t = std::chrono::steady_clock::now();
+            };
+
+            if (!cfg_.coop_ctrl_path.empty()) {
+                job.yield_cb = [&](int64_t /*step*/, int64_t /*total_steps*/) { do_coop_yield(); };
+                if (cfg_.coop_block_group > 0) {
+                    job.block_yield_group = cfg_.coop_block_group;
+                    job.block_yield_cb = [&](int64_t /*step*/, int64_t /*b_end*/, int64_t /*b_tot*/) { do_coop_yield(); };
+                }
+            }
 
             auto t_d0 = std::chrono::steady_clock::now();
+            last_yield_t = t_d0;
             auto z_final = dit_->sample(cond, z0, job, stream_, nullptr, nullptr, nullptr,
                                         sigmas_override.empty() ? nullptr : &sigmas_override);
             FAF_HIP_CHECK(hipStreamSynchronize(stream_), "dit sync");
+            {
+                double tail_ms = ms_since(last_yield_t, std::chrono::steady_clock::now());
+                if (tail_ms > res.max_block_ms) res.max_block_ms = tail_ms;
+            }
             res.dit_ms = ms_since(t_d0, std::chrono::steady_clock::now());
 
             if (!req.dump_latent.empty()) {
@@ -659,6 +750,9 @@ public:
         o.set("vae_load_ms", faf::json::Value::number(r.vae_load_ms));
         o.set("dit_ms", faf::json::Value::number(r.dit_ms));
         o.set("vae_ms", faf::json::Value::number(r.vae_ms));
+        o.set("yield_count", faf::json::Value::integer(r.yield_count));
+        o.set("yield_wait_ms", faf::json::Value::number(r.yield_wait_ms));
+        o.set("max_block_ms", faf::json::Value::number(r.max_block_ms));
         o.set("png_ms", faf::json::Value::number(r.png_ms));
         o.set("total_ms", faf::json::Value::number(r.total_ms));
         o.set("png_bytes", faf::json::Value::integer((int64_t)r.png_bytes));
