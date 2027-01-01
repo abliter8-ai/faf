@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <thread>
 #include <csignal>
 #include <cstdint>
@@ -155,6 +156,11 @@ struct Args {
     int64_t coop_max_job_pause_ms = 12000; // max cumulative pause per image job
     int64_t coop_active_sleep_ms = 40;  // minimum yield gap while live voice is active
     int64_t coop_poll_ms = 15;          // poll interval while waiting
+    std::string coop_policy = "active"; // active (g1_cap60s ref) | deadline
+    int64_t coop_margin_ms = 25;        // safety margin added to block_est_ms under deadline policy
+    int64_t coop_block_est_ms = 95;     // initial/floor block compute estimate under deadline policy
+    int64_t coop_backlog_thresh_ms = 850; // yield immediately when pending_audio_ms >= threshold
+    std::string coop_trace_path;        // optional JSONL trace of every yield boundary
 };
 
 Args parse_args(int argc, char **argv) {
@@ -210,6 +216,11 @@ Args parse_args(int argc, char **argv) {
         else if (k == "--coop-max-job-pause-ms") a.coop_max_job_pause_ms = std::stoll(need());
         else if (k == "--coop-active-sleep-ms") a.coop_active_sleep_ms = std::stoll(need());
         else if (k == "--coop-poll-ms") a.coop_poll_ms = std::stoll(need());
+        else if (k == "--coop-policy") a.coop_policy = need();
+        else if (k == "--coop-margin-ms") a.coop_margin_ms = std::stoll(need());
+        else if (k == "--coop-block-est-ms") a.coop_block_est_ms = std::stoll(need());
+        else if (k == "--coop-backlog-thresh-ms") a.coop_backlog_thresh_ms = std::stoll(need());
+        else if (k == "--coop-trace-path") a.coop_trace_path = need();
         else { std::fprintf(stderr, "unknown arg: %s\n", k.c_str()); std::exit(2); }
     }
     FAF_CHECK(!a.vae.empty(), "--vae required");
@@ -217,6 +228,7 @@ Args parse_args(int argc, char **argv) {
     FAF_CHECK(a.res % 16 == 0 && a.res >= 64 && a.res <= 1024, "--res must be multiple of 16 in [64, 1024]");
     FAF_CHECK(a.idle_unload_s >= 0, "--idle-unload-s must be >= 0");
     FAF_CHECK(a.coop_block_group >= 0 && a.coop_block_group <= 32, "--coop-block-group must be in [0, 32]");
+    FAF_CHECK(a.coop_policy == "active" || a.coop_policy == "deadline", "--coop-policy must be active or deadline");
     if ((a.serve_jsonl || !a.listen.empty()) && !a.keep_vae_pool_set) {
         a.keep_vae_pool = true;  // IP-003 approved default in persistent mode
     }
@@ -341,13 +353,17 @@ struct GenRequest {
 
 struct GenResult {
     bool ok = false;
+    bool cancelled = false;
     std::string id, out, error;
     std::string cond_cache_status = "off", cond_cache_key;
+    std::string coop_policy = "off";
     double cond_cache_ms = 0.0;
     double enc_load_ms = 0.0, enc_fwd_ms = 0.0;
     double dit_load_ms = 0.0, vae_load_ms = 0.0;
     double dit_ms = 0.0, vae_ms = 0.0, png_ms = 0.0, total_ms = 0.0;
     int64_t yield_count = 0;
+    int64_t yield_paused_count = 0;
+    int64_t yield_reclaimed_count = 0;
     double yield_wait_ms = 0.0;
     double max_block_ms = 0.0;
     bool reloaded = false;
@@ -565,75 +581,213 @@ public:
             std::atomic<bool> job_cancel{g_stop != 0};
             job.cancel = &job_cancel;
 
-            auto last_yield_t = std::chrono::steady_clock::now();
-            double total_paused_ms = 0.0;
-            auto read_coop_live_active = [&]() -> bool {
-                if (cfg_.coop_ctrl_path.empty()) return false;
+            res.coop_policy = cfg_.coop_ctrl_path.empty() ? "off" : cfg_.coop_policy;
+            std::ofstream coop_trace;
+            if (!cfg_.coop_trace_path.empty()) {
+                coop_trace.open(cfg_.coop_trace_path, std::ios::out | std::ios::app);
+            }
+            auto now_unix_ms_fn = []() -> int64_t {
+                return std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+            };
+            struct CoopState {
+                bool fresh = false;
+                bool live_active = false;
+                bool step_in_flight = false;
+                bool has_step_in_flight = false;
+                bool cancel = false;
+                double pending_audio_ms = 0.0;
+                int64_t next_deadline_unix_ms = 0;
+                double step_est_ms = 0.0;
+                bool user_speaking = false;
+                bool assistant_speaking = false;
+            };
+            auto json_num = [](const faf::json::Value *v, const char *k, double def_v) -> double {
+                if (!v) return def_v;
+                if (v->is_int()) return (double)v->as_int(k);
+                if (v->is_number()) return v->as_double(k);
+                return def_v;
+            };
+            auto read_coop_state = [&]() -> CoopState {
+                CoopState st;
+                if (cfg_.coop_ctrl_path.empty()) return st;
                 std::ifstream f(cfg_.coop_ctrl_path);
-                if (!f) return false;
+                if (!f) return st;
                 std::ostringstream ss;
                 ss << f.rdbuf();
                 std::string raw = ss.str();
-                if (raw.empty()) return false;
+                if (raw.empty()) return st;
                 try {
                     auto j = faf::json::Value::parse(raw);
                     const auto *hb = j.find("heartbeat_unix_ms");
-                    const auto *act = j.find("live_active");
-                    if (!hb || !act || !act->is_bool()) return false;
+                    if (!hb) return st;
                     int64_t hb_ms = hb->is_int() ? hb->as_int("heartbeat_unix_ms") : (int64_t)hb->as_double("heartbeat_unix_ms");
-                    int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::system_clock::now().time_since_epoch()).count();
-                    if (now_ms - hb_ms > cfg_.coop_stale_ms || hb_ms - now_ms > cfg_.coop_stale_ms) return false;
-                    return act->as_bool("live_active");
+                    int64_t now_ms = now_unix_ms_fn();
+                    if (now_ms - hb_ms > cfg_.coop_stale_ms || hb_ms - now_ms > cfg_.coop_stale_ms) return st;
+                    st.fresh = true;
+                    if (const auto *act = j.find("live_active"); act && act->is_bool()) st.live_active = act->as_bool("live_active");
+                    if (const auto *sif = j.find("step_in_flight"); sif && sif->is_bool()) {
+                        st.step_in_flight = sif->as_bool("step_in_flight");
+                        st.has_step_in_flight = true;
+                    } else {
+                        st.step_in_flight = st.live_active;
+                    }
+                    if (const auto *c = j.find("cancel"); c && c->is_bool()) st.cancel = c->as_bool("cancel");
+                    st.pending_audio_ms = json_num(j.find("pending_audio_ms"), "pending_audio_ms", 0.0);
+                    st.next_deadline_unix_ms = (int64_t)json_num(j.find("next_deadline_unix_ms"), "next_deadline_unix_ms", 0.0);
+                    st.step_est_ms = json_num(j.find("step_est_ms"), "step_est_ms", 0.0);
+                    if (const auto *us = j.find("user_speaking"); us && us->is_bool()) st.user_speaking = us->as_bool("user_speaking");
+                    if (const auto *as = j.find("assistant_speaking"); as && as->is_bool()) st.assistant_speaking = as->as_bool("assistant_speaking");
+                    return st;
                 } catch (...) {
-                    return false;  // malformed control file -> fail open (never hang image gen)
+                    return CoopState{};  // malformed control file -> fail open (never hang image gen)
                 }
             };
-            auto do_coop_yield = [&]() {
+            double ema_block_ms = (double)cfg_.coop_block_est_ms;
+            auto decide_yield = [&](const CoopState &st, int64_t now_ms, double blk_est_ms) -> std::pair<bool, const char *> {
+                if (!st.fresh) return {false, "stale_or_missing"};
+                if (cfg_.coop_policy == "deadline") {
+                    if (!st.live_active && st.pending_audio_ms <= 0.0) return {false, "idle"};
+                    if (st.step_in_flight) return {true, "step_in_flight"};
+                    if (st.pending_audio_ms >= (double)cfg_.coop_backlog_thresh_ms) return {true, "backlog"};
+                    if (st.next_deadline_unix_ms > 0) {
+                        int64_t rem_ms = st.next_deadline_unix_ms - now_ms;
+                        double needed_ms = std::max(blk_est_ms, (double)cfg_.coop_block_est_ms) + (double)cfg_.coop_margin_ms;
+                        if (rem_ms <= (int64_t)std::ceil(needed_ms)) return {true, "deadline_risk"};
+                        return {false, "reclaim_gap"};
+                    }
+                    return st.live_active ? std::make_pair(true, "active_fallback") : std::make_pair(false, "idle");
+                }
+                return st.live_active ? std::make_pair(true, "active") : std::make_pair(false, "idle");
+            };
+            auto emit_trace = [&](const char *event_name, const char *kind, int64_t step_idx, int64_t block_end,
+                                  double seg_ms, const CoopState &st, int64_t now_ms, bool yielded,
+                                  const char *reason, double paused_ms, double tot_p_ms, bool canc) {
+                if (!coop_trace.is_open()) return;
+                faf::json::Value t = faf::json::Value::object();
+                t.set("event", faf::json::Value::string(event_name));
+                t.set("ts_unix_ms", faf::json::Value::integer(now_ms));
+                if (!res.id.empty()) t.set("req_id", faf::json::Value::string(res.id));
+                t.set("policy", faf::json::Value::string(cfg_.coop_policy));
+                t.set("kind", faf::json::Value::string(kind));
+                t.set("step", faf::json::Value::integer(step_idx));
+                t.set("block_end", faf::json::Value::integer(block_end));
+                t.set("seg_ms", faf::json::Value::number(seg_ms));
+                t.set("ema_block_ms", faf::json::Value::number(ema_block_ms));
+                t.set("fresh", faf::json::Value::boolean(st.fresh));
+                t.set("live_active", faf::json::Value::boolean(st.live_active));
+                t.set("step_in_flight", faf::json::Value::boolean(st.step_in_flight));
+                t.set("pending_audio_ms", faf::json::Value::number(st.pending_audio_ms));
+                t.set("rem_deadline_ms", faf::json::Value::integer(st.next_deadline_unix_ms > 0 ? (st.next_deadline_unix_ms - now_ms) : -1));
+                t.set("user_speaking", faf::json::Value::boolean(st.user_speaking));
+                t.set("assistant_speaking", faf::json::Value::boolean(st.assistant_speaking));
+                t.set("yielded", faf::json::Value::boolean(yielded));
+                t.set("reason", faf::json::Value::string(reason));
+                t.set("paused_ms", faf::json::Value::number(paused_ms));
+                t.set("total_paused_ms", faf::json::Value::number(tot_p_ms));
+                t.set("cancelled", faf::json::Value::boolean(canc));
+                coop_trace << t.dump() << '\n';
+                coop_trace.flush();
+            };
+
+            auto last_yield_t = std::chrono::steady_clock::now();
+            double total_paused_ms = 0.0;
+            auto do_coop_yield = [&](const char *kind, int64_t step_idx, int64_t block_end) {
                 auto now = std::chrono::steady_clock::now();
                 double seg_ms = ms_since(last_yield_t, now);
                 if (seg_ms > res.max_block_ms) res.max_block_ms = seg_ms;
+                if (std::strcmp(kind, "block") == 0 && seg_ms > 10.0) {
+                    double sample_ms = std::min(seg_ms, 400.0);
+                    ema_block_ms = std::max((double)cfg_.coop_block_est_ms * 0.5, 0.7 * ema_block_ms + 0.3 * sample_ms);
+                }
+                int64_t now_ms = now_unix_ms_fn();
                 if (g_stop) job_cancel.store(true);
                 if (cfg_.coop_ctrl_path.empty() || g_stop) {
                     last_yield_t = now;
                     return;
                 }
                 ++res.yield_count;
-                if (total_paused_ms >= (double)cfg_.coop_max_job_pause_ms) {
+                CoopState st = read_coop_state();
+                if (st.cancel) {
+                    job_cancel.store(true);
+                    emit_trace("yield", kind, step_idx, block_end, seg_ms, st, now_ms, false, "cancel", 0.0, total_paused_ms, true);
                     last_yield_t = std::chrono::steady_clock::now();
                     return;
                 }
-                bool active = read_coop_live_active();
-                if (active) {
+                if (total_paused_ms >= (double)cfg_.coop_max_job_pause_ms) {
+                    emit_trace("yield", kind, step_idx, block_end, seg_ms, st, now_ms, false, "job_pause_cap", 0.0, total_paused_ms, false);
+                    last_yield_t = std::chrono::steady_clock::now();
+                    return;
+                }
+                auto [want_yield, reason] = decide_yield(st, now_ms, ema_block_ms);
+                double paused = 0.0;
+                if (want_yield) {
+                    ++res.yield_paused_count;
                     auto p0 = std::chrono::steady_clock::now();
+                    emit_trace("pause_enter", kind, step_idx, block_end, seg_ms, st, now_ms, true, reason, 0.0, total_paused_ms, false);
                     int64_t min_ms = std::min(cfg_.coop_active_sleep_ms, cfg_.coop_max_pause_ms);
                     if (min_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(min_ms));
-                    // Wait slightly longer while live voice stays busy, bounded by per-yield & per-job caps.
                     while (!g_stop &&
                            ms_since(p0, std::chrono::steady_clock::now()) < (double)cfg_.coop_max_pause_ms &&
                            (total_paused_ms + ms_since(p0, std::chrono::steady_clock::now())) < (double)cfg_.coop_max_job_pause_ms) {
-                        if (!read_coop_live_active()) break;
+                        CoopState cur = read_coop_state();
+                        if (cur.cancel) {
+                            job_cancel.store(true);
+                            st = cur;
+                            reason = "cancel_in_pause";
+                            break;
+                        }
+                        if (!decide_yield(cur, now_unix_ms_fn(), ema_block_ms).first) break;
                         std::this_thread::sleep_for(std::chrono::milliseconds(std::max<int64_t>(1, cfg_.coop_poll_ms)));
                     }
-                    double paused = ms_since(p0, std::chrono::steady_clock::now());
+                    if (g_stop) job_cancel.store(true);
+                    paused = ms_since(p0, std::chrono::steady_clock::now());
                     total_paused_ms += paused;
                     res.yield_wait_ms += paused;
+                } else if (std::strcmp(reason, "reclaim_gap") == 0) {
+                    ++res.yield_reclaimed_count;
                 }
+                emit_trace("yield", kind, step_idx, block_end, seg_ms, st, now_ms, want_yield, reason, paused, total_paused_ms, job_cancel.load());
                 last_yield_t = std::chrono::steady_clock::now();
             };
 
             if (!cfg_.coop_ctrl_path.empty()) {
-                job.yield_cb = [&](int64_t /*step*/, int64_t /*total_steps*/) { do_coop_yield(); };
+                job.yield_cb = [&](int64_t step, int64_t /*total_steps*/) { do_coop_yield("step", step, 32); };
                 if (cfg_.coop_block_group > 0) {
                     job.block_yield_group = cfg_.coop_block_group;
-                    job.block_yield_cb = [&](int64_t /*step*/, int64_t /*b_end*/, int64_t /*b_tot*/) { do_coop_yield(); };
+                    job.block_yield_cb = [&](int64_t step, int64_t b_end, int64_t /*b_tot*/) { do_coop_yield("block", step, b_end); };
                 }
+            }
+
+            if (g_stop || (!cfg_.coop_ctrl_path.empty() && read_coop_state().cancel)) {
+                res.ok = false;
+                res.cancelled = true;
+                res.error = "cancelled";
+                res.pool_bytes = pool_bytes();
+                res.mem = sample_mem();
+                res.total_ms = ms_since(t_req0, std::chrono::steady_clock::now());
+                last_activity_ = std::chrono::steady_clock::now();
+                return res;
             }
 
             auto t_d0 = std::chrono::steady_clock::now();
             last_yield_t = t_d0;
+            bool dit_cancelled = false;
             auto z_final = dit_->sample(cond, z0, job, stream_, nullptr, nullptr, nullptr,
-                                        sigmas_override.empty() ? nullptr : &sigmas_override);
+                                        sigmas_override.empty() ? nullptr : &sigmas_override,
+                                        &dit_cancelled);
+            if (g_stop || job_cancel.load() || dit_cancelled || !z_final.get()) {
+                (void)hipStreamSynchronize(stream_);
+                res.ok = false;
+                res.cancelled = true;
+                res.error = "cancelled";
+                res.dit_ms = ms_since(t_d0, std::chrono::steady_clock::now());
+                res.pool_bytes = pool_bytes();
+                res.mem = sample_mem();
+                res.total_ms = ms_since(t_req0, std::chrono::steady_clock::now());
+                last_activity_ = std::chrono::steady_clock::now();
+                return res;
+            }
             FAF_HIP_CHECK(hipStreamSynchronize(stream_), "dit sync");
             {
                 double tail_ms = ms_since(last_yield_t, std::chrono::steady_clock::now());
@@ -739,6 +893,7 @@ public:
     static faf::json::Value result_meta_json(const GenResult &r) {
         faf::json::Value o = faf::json::Value::object();
         o.set("ok", faf::json::Value::boolean(r.ok));
+        o.set("cancelled", faf::json::Value::boolean(r.cancelled));
         if (!r.id.empty()) o.set("id", faf::json::Value::string(r.id));
         if (!r.out.empty()) o.set("out", faf::json::Value::string(r.out));
         o.set("cond_cache_status", faf::json::Value::string(r.cond_cache_status));
@@ -750,7 +905,10 @@ public:
         o.set("vae_load_ms", faf::json::Value::number(r.vae_load_ms));
         o.set("dit_ms", faf::json::Value::number(r.dit_ms));
         o.set("vae_ms", faf::json::Value::number(r.vae_ms));
+        o.set("coop_policy", faf::json::Value::string(r.coop_policy));
         o.set("yield_count", faf::json::Value::integer(r.yield_count));
+        o.set("yield_paused_count", faf::json::Value::integer(r.yield_paused_count));
+        o.set("yield_reclaimed_count", faf::json::Value::integer(r.yield_reclaimed_count));
         o.set("yield_wait_ms", faf::json::Value::number(r.yield_wait_ms));
         o.set("max_block_ms", faf::json::Value::number(r.max_block_ms));
         o.set("png_ms", faf::json::Value::number(r.png_ms));
@@ -905,7 +1063,8 @@ void handle_http_client(int cfd, PersistentWorker &worker) {
                 faf::json::Value err = faf::json::Value::object();
                 err.set("error", faf::json::Value::string(r.error));
                 err.set("faf", PersistentWorker::result_meta_json(r));
-                send_http_json(cfd, 400, "Bad Request", err.dump());
+                if (r.cancelled) send_http_json(cfd, 409, "Conflict", err.dump());
+                else send_http_json(cfd, 400, "Bad Request", err.dump());
                 return;
             }
             faf::json::Value item = faf::json::Value::object();

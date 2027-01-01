@@ -81,7 +81,8 @@ public:
                                std::vector<float> *step0_vel_host = nullptr,
                                DitProfile *profile = nullptr,
                                DitTrace *trace = nullptr,
-                               const std::vector<float> *sigmas_override = nullptr);
+                               const std::vector<float> *sigmas_override = nullptr,
+                               bool *cancelled_out = nullptr);
 
     // Single DiT velocity evaluation for parity tests.
     void forward_velocity(const ConditioningInput &cond, const float *z_nchw_dev,

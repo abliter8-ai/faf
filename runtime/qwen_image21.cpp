@@ -528,7 +528,9 @@ DeviceBuffer<float> QwenImage21Dit::sample(const ConditioningInput &cond, const 
                                            std::vector<float> *step0_vel_host,
                                            DitProfile *profile,
                                            DitTrace *trace,
-                                           const std::vector<float> *sigmas_override) {
+                                           const std::vector<float> *sigmas_override,
+                                           bool *cancelled_out) {
+    if (cancelled_out) *cancelled_out = false;
     const int64_t lh = job.height / 16;
     const int64_t lw = job.width / 16;
     const int64_t n = kLatentCh * lh * lw;
@@ -559,7 +561,12 @@ DeviceBuffer<float> QwenImage21Dit::sample(const ConditioningInput &cond, const 
     {
         ScopedGpuTimer tm_all(profile ? &t_all : nullptr, stream);
         for (int64_t s = 0; s < job.steps; ++s) {
-            if (job.cancel && job.cancel->load()) break;
+            if (job.cancel && job.cancel->load()) {
+                (void)hipStreamSynchronize(stream);
+                if (cancelled_out) *cancelled_out = true;
+                if (profile) profile->total_ms = t_all;
+                return DeviceBuffer<float>();
+            }
             const bool cached = job.use_prefix_cache && (s > 0);
             const bool fill = job.use_prefix_cache && (s == 0);
             double step_ms = 0.0;
@@ -572,7 +579,12 @@ DeviceBuffer<float> QwenImage21Dit::sample(const ConditioningInput &cond, const 
                                  s, job.block_yield_group,
                                  job.block_yield_cb ? &job.block_yield_cb : nullptr,
                                  yield_ev, job.cancel);
-                if (job.cancel && job.cancel->load()) break;
+                if (job.cancel && job.cancel->load()) {
+                    (void)hipStreamSynchronize(stream);
+                    if (cancelled_out) *cancelled_out = true;
+                    if (profile) profile->total_ms = t_all;
+                    return DeviceBuffer<float>();
+                }
                 if (s == 0 && trace) {
                     trace->block0_rows = cond.rows + lh * lw;
                     trace->step0_vel_f32.resize((size_t)n);
@@ -605,6 +617,12 @@ DeviceBuffer<float> QwenImage21Dit::sample(const ConditioningInput &cond, const 
             if (job.yield_cb) {
                 FAF_HIP_CHECK(hipStreamSynchronize(stream), "yield sync");
                 job.yield_cb(s, job.steps);
+                if (job.cancel && job.cancel->load()) {
+                    (void)hipStreamSynchronize(stream);
+                    if (cancelled_out) *cancelled_out = true;
+                    if (profile) profile->total_ms = t_all;
+                    return DeviceBuffer<float>();
+                }
             }
         }
     }
