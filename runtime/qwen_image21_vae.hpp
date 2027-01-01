@@ -29,15 +29,30 @@ struct VaeProfile {
     int64_t conv3x3_calls = 0;
 };
 
+struct VaeFloatPool;
+
 class QwenImage21VaeDecoder {
 public:
     explicit QwenImage21VaeDecoder(const std::string &faf_path);
+    ~QwenImage21VaeDecoder();
+
+    QwenImage21VaeDecoder(const QwenImage21VaeDecoder &) = delete;
+    QwenImage21VaeDecoder &operator=(const QwenImage21VaeDecoder &) = delete;
 
     // Decode latent z [64, lh, lw] NCHW FP32 on device -> host RGBA [lh*16, lw*16, 4] uint8.
+    // When keep_pool=true, retains the reusable GPU scratch pool (~2.58 GiB @ 1024x1024) for subsequent calls.
     std::vector<uint8_t> decode_rgba(const float *z_nchw_dev, int64_t lh, int64_t lw, hipStream_t stream,
                                      VaeProfile *profile = nullptr,
-                                     std::vector<float> *denorm_out_host = nullptr);
+                                     std::vector<float> *denorm_out_host = nullptr,
+                                     bool keep_pool = false);
 
+    // Explicitly free any retained GPU scratch pool (e.g., before loading Qwen3-VL-8B on a cache miss).
+    void release_pool();
+    size_t pool_bytes() const;
+
+    // Helper: encode RGBA buffer as lossless PNG bytes (default level=1 compressed; 0 = stored fast option).
+    static bool encode_png(std::vector<uint8_t> &out, const uint8_t *rgba, int width, int height,
+                           int compression_level = 1);
     // Helper: write RGBA buffer as lossless PNG via zlib (default level=1 compressed; 0 = stored fast option).
     static bool save_png(const std::string &path, const uint8_t *rgba, int width, int height, int compression_level = 1);
 
@@ -84,6 +99,7 @@ private:
     const float *head_g_ = nullptr, *head_b_ = nullptr;
     const uint16_t *head_w_ = nullptr;
     DeviceBuffer<uint16_t> head_w_pk_;
+    std::unique_ptr<VaeFloatPool> pool_;
 };
 
 }  // namespace faf

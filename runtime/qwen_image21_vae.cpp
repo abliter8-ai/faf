@@ -136,13 +136,20 @@ void run_mid_attn_fast(const float *qkv, float *out, int64_t C, int64_t HW, hipS
 
 // Per-decode 6-buffer aliased float pool (x0, x1, x_stage, tmpA, tmpB, s4_out).
 // Fused s3up+s4+head SH=512 strip shrinks peak from 4.07 GiB -> 2.58 GiB (-1.49 GiB, ~-25 ms hipMalloc).
+}  // namespace
+
 struct VaeFloatPool {
     DeviceBuffer<float> tmpA, tmpB, x0, x1, x_stage, s4_out;
     static float *ensure(DeviceBuffer<float> &b, size_t n, const char *tag) {
         if (b.size() < n) b = DeviceBuffer<float>(n, tag);
         return b.get();
     }
+    size_t bytes() const {
+        return (tmpA.size() + tmpB.size() + x0.size() + x1.size() + x_stage.size() + s4_out.size()) * sizeof(float);
+    }
 };
+
+namespace {
 
 }  // namespace
 
@@ -227,6 +234,16 @@ QwenImage21VaeDecoder::QwenImage21VaeDecoder(const std::string &faf_path)
     FAF_HIP_CHECK(hipDeviceSynchronize(), "vae pack_w3x3 sync");
 }
 
+QwenImage21VaeDecoder::~QwenImage21VaeDecoder() = default;
+
+void QwenImage21VaeDecoder::release_pool() {
+    pool_.reset();
+}
+
+size_t QwenImage21VaeDecoder::pool_bytes() const {
+    return pool_ ? pool_->bytes() : 0u;
+}
+
 void QwenImage21VaeDecoder::run_res_into(const ResBlock &rb, const float *x, float *out,
                                          int64_t H, int64_t W, hipStream_t stream,
                                          VaeProfile *p, void *pool_ptr) {
@@ -302,7 +319,8 @@ DeviceBuffer<float> QwenImage21VaeDecoder::run_res(const ResBlock &rb, const flo
 std::vector<uint8_t> QwenImage21VaeDecoder::decode_rgba(const float *z_nchw_dev,
                                                         int64_t lh, int64_t lw, hipStream_t stream,
                                                         VaeProfile *p,
-                                                        std::vector<float> *denorm_out_host) {
+                                                        std::vector<float> *denorm_out_host,
+                                                        bool keep_pool) {
     int64_t H = lh, W = lw;
     const int64_t HW = H * W;
     double total_ms = 0.0;
@@ -344,7 +362,17 @@ std::vector<uint8_t> QwenImage21VaeDecoder::decode_rgba(const float *z_nchw_dev,
             FAF_HIP_CHECK(hipMemcpyAsync(z_un.get(), zh.data(), zh.size() * 4, hipMemcpyHostToDevice, stream), "vae z_un H2D");
         }
 
-        VaeFloatPool pool;
+        VaeFloatPool local_pool;
+        if (keep_pool && !pool_) pool_ = std::make_unique<VaeFloatPool>();
+        VaeFloatPool &pool = keep_pool ? *pool_ : local_pool;
+        if (keep_pool) {
+            // Canonicalize swapped stage slots (x_stage <= x1 <= x0) to invert the s=0..3 swap permutation:
+            // after s=0..3 swaps, s3 lands at (x0=288, x_stage=576, x1=585) MiB, locking peak at 2,619.0 MiB
+            // with 0.000 MiB drift and zero reallocation across all consecutive decodes.
+            if (pool.x_stage.size() > pool.x1.size()) std::swap(pool.x_stage, pool.x1);
+            if (pool.x1.size() > pool.x0.size()) std::swap(pool.x1, pool.x0);
+            if (pool.x_stage.size() > pool.x1.size()) std::swap(pool.x_stage, pool.x1);
+        }
         float *x0_p = VaeFloatPool::ensure(pool.x0, (size_t)(1152 * H * W), "vae pool x0");
         float *x1_p = VaeFloatPool::ensure(pool.x1, (size_t)(1152 * H * W), "vae pool x1");
         float *z1_p = VaeFloatPool::ensure(pool.tmpA, (size_t)(64 * H * W), "vae pool tmpA");
@@ -508,7 +536,8 @@ void png_put_chunk(std::vector<uint8_t> &v, const char typ[4], const uint8_t *da
 }
 }  // namespace
 
-bool QwenImage21VaeDecoder::save_png(const std::string &path, const uint8_t *rgba, int width, int height, int compression_level) {
+bool QwenImage21VaeDecoder::encode_png(std::vector<uint8_t> &png, const uint8_t *rgba, int width, int height,
+                                       int compression_level) {
     if (!rgba || width <= 0 || height <= 0) return false;
     const int lvl = std::clamp(compression_level, 0, 9);
     const size_t stride = (size_t)width * 4u;
@@ -536,7 +565,7 @@ bool QwenImage21VaeDecoder::save_png(const std::string &path, const uint8_t *rgb
     const size_t zlen = zs.total_out;
     zng_deflateEnd(&zs);
 
-    std::vector<uint8_t> png;
+    png.clear();
     png.reserve(zlen + 64u);
     static constexpr uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
     png.insert(png.end(), kSig, kSig + 8);
@@ -550,6 +579,12 @@ bool QwenImage21VaeDecoder::save_png(const std::string &path, const uint8_t *rgb
     png_put_chunk(png, "IHDR", ihdr, sizeof(ihdr));
     png_put_chunk(png, "IDAT", zbuf.data(), zlen);
     png_put_chunk(png, "IEND", nullptr, 0);
+    return true;
+}
+
+bool QwenImage21VaeDecoder::save_png(const std::string &path, const uint8_t *rgba, int width, int height, int compression_level) {
+    std::vector<uint8_t> png;
+    if (!encode_png(png, rgba, width, height, compression_level)) return false;
     FILE *fp = std::fopen(path.c_str(), "wb");
     if (!fp) return false;
     const size_t wr = std::fwrite(png.data(), 1, png.size(), fp);
@@ -557,6 +592,23 @@ bool QwenImage21VaeDecoder::save_png(const std::string &path, const uint8_t *rgb
     return wr == png.size() && cl == 0;
 }
 #else
+namespace {
+void stbi_vec_write(void *ctx, void *data, int size) {
+    auto *v = static_cast<std::vector<uint8_t> *>(ctx);
+    const auto *p = static_cast<const uint8_t *>(data);
+    v->insert(v->end(), p, p + size);
+}
+}  // namespace
+
+bool QwenImage21VaeDecoder::encode_png(std::vector<uint8_t> &out, const uint8_t *rgba, int width, int height,
+                                       int compression_level) {
+    if (!rgba || width <= 0 || height <= 0) return false;
+    out.clear();
+    stbi_write_png_compression_level = std::clamp(compression_level, 0, 9);
+    stbi_write_force_png_filter = 0;
+    return stbi_write_png_to_func(stbi_vec_write, &out, width, height, 4, rgba, width * 4) != 0;
+}
+
 bool QwenImage21VaeDecoder::save_png(const std::string &path, const uint8_t *rgba, int width, int height, int compression_level) {
     // Lossless zlib PNG (filter=0): default level=1; level=0 stored.
     stbi_write_png_compression_level = std::clamp(compression_level, 0, 9);

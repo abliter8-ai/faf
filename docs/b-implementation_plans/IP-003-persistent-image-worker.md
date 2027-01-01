@@ -1,8 +1,8 @@
 # IP-003 — Persistent Image-Generation Worker (`faf_image_bridge`)
 
-> **Status:** Draft — awaiting David's approval before implementation.
+> **Status:** Approved & Implemented (`faf_image_bridge_opt16b`, [`CR-012`](../c-completion_reports/CR-012-persistent-image-worker.md)).
 > **Branch:** `feat/qwen-image-2.1`
-> **Prerequisite:** `opt14` (`CR-010`, pending `paired_bench_opt14.json` completion).
+> **Prerequisite:** `opt15` ([`CR-011`](../c-completion_reports/CR-011-prefix-cache-layout-fix.md), commit `2790acb`).
 > **Goal:** Eliminate **`~3.6–3.7 s`** of per-invocation model load, `Panel16` repack, VAE weight pack, tokenizer parse, and pool allocation overhead by keeping `QwenImage21Dit`, `QwenImage21VaeDecoder`, and `Tokenizer` resident across requests.
 
 ---
