@@ -268,6 +268,10 @@ def main():
     ap.add_argument("--probe-q3-bin", required=True)
     ap.add_argument("--probe-q4-meta", required=True)
     ap.add_argument("--probe-q4-bin", required=True)
+    ap.add_argument("--unseen-q3-meta", default="")
+    ap.add_argument("--unseen-q3-bin", default="")
+    ap.add_argument("--unseen-q4-meta", default="")
+    ap.add_argument("--unseen-q4-bin", default="")
     ap.add_argument("--minimal-pairs-jsonl", required=True)
     ap.add_argument("--dit-safetensors", required=True)
     ap.add_argument("--out-dir", required=True)
@@ -497,10 +501,64 @@ def main():
     winner_name = f"residual_mlp({best_ridge_spec})" if use_mlp else f"ridge({best_ridge_spec})"
     print(f"\n=== LOCKED WINNER (selected on 100 DEV only): {winner_name} ===")
 
+    # Partition original 200 heldout prompts by quoted-string overlap with fit+dev!
+    import re as _re
+    fitdev_quoted = set()
+    for r in fit_recs + dev_recs:
+        for q in _re.findall(r'"([^"]+)"', r["prompt"]):
+            fitdev_quoted.add(q.strip().lower())
+    ho_overlap_tags = []
+    for r in heldout_recs:
+        qs = [q.strip().lower() for q in _re.findall(r'"([^"]+)"', r["prompt"])]
+        if not qs:
+            ho_overlap_tags.append("no_quote")
+        elif any(q in fitdev_quoted for q in qs):
+            ho_overlap_tags.append("seen_quote")
+        else:
+            ho_overlap_tags.append("unseen_quote")
+
+    # Optional independent strictly disjoint 60-prompt unseen-string evaluation set
+    unseen_recs = []
+    unseen_align_summary = {}
+    if args.unseen_q3_meta and args.unseen_q3_bin and args.unseen_q4_meta and args.unseen_q4_bin:
+        print("Loading independent unseen-string evaluation set...", flush=True)
+        unseen_recs, u_align = load_paired_dataset(
+            args.unseen_q3_meta, args.unseen_q3_bin, args.unseen_q4_meta, args.unseen_q4_bin, taps
+        )
+        for cat in sorted(u_align):
+            arr = np.array(u_align[cat])
+            unseen_align_summary[cat] = {"exact_1to1": float(arr[:, 0].mean()), "covered": float(arr[:, 1].mean()), "n": int(len(arr))}
+
+    def eval_ho_subsets(preds_list, tgts_list):
+        out_s = {}
+        for tag in ("no_quote", "seen_quote", "unseen_quote"):
+            ps = [p for p, t in zip(preds_list, ho_overlap_tags) if t == tag]
+            ts = [y for y, t in zip(tgts_list, ho_overlap_tags) if t == tag]
+            if ps:
+                ev_t = eval_both(ps, ts, txt_in_fn)
+                ev_t["n"] = len(ps)
+                out_s[tag] = ev_t
+        return out_s
+
+    def eval_unseen(fn_pred):
+        if not unseen_recs:
+            return {}
+        ps = [fn_pred(r) for r in unseen_recs]
+        ts = [r["y"] for r in unseen_recs]
+        by_c = defaultdict(lambda: ([], []))
+        for r, p in zip(unseen_recs, ps):
+            by_c[r["category"]][0].append(p)
+            by_c[r["category"]][1].append(r["y"])
+        return {
+            "overall": eval_both(ps, ts, txt_in_fn),
+            "by_category": {c: eval_both(v[0], v[1], txt_in_fn) for c, v in sorted(by_c.items())},
+        }
+
     # ONE clean evaluation on the 200 UNTOUCHED HELD-OUT prompts (+ key baselines for comparison table!)
     ho_tgts = [r["y"] for r in heldout_recs]
-    print("\n=== UNTOUCHED HELD-OUT EVALUATION (200 prompts) ===")
+    print("\n=== UNTOUCHED HELD-OUT EVALUATION (200 prompts, split by quote overlap) ===")
     ho_summary = {}
+    unseen_summary = {}
     eval_specs = ["helgard_mean4_8_16_39", "learned_mix_8_16_39", "raw4streams_8_16_39", best_ridge_spec]
     seen_s = []
     for s in eval_specs:
@@ -516,9 +574,15 @@ def main():
             by_c[r["category"]][0].append(p)
             by_c[r["category"]][1].append(r["y"])
         cats_ev = {c: eval_both(v[0], v[1], txt_in_fn) for c, v in sorted(by_c.items())}
-        ho_summary[f"ridge({s})"] = {"overall": ev, "by_category": cats_ev}
+        ho_summary[f"ridge({s})"] = {"overall": ev, "by_quote_overlap": eval_ho_subsets(preds, ho_tgts), "by_category": cats_ev}
         print(f"  ridge({s:<28}) RAW cos={ev['raw']['cos']:.4f} r2={ev['raw']['r2']:.4f} rl2={ev['raw']['rel_l2']:.4f} | "
               f"TXTIN cos={ev['txt_in']['cos']:.4f} r2={ev['txt_in']['r2']:.4f} rl2={ev['txt_in']['rel_l2']:.4f}")
+        if unseen_recs:
+            us = eval_unseen(lambda r, _s=s, _W=W, _b=b: make_feat(r, _s) @ _W + _b)
+            unseen_summary[f"ridge({s})"] = us
+            ov = us["overall"]
+            print(f"    UNSEEN-60: RAW cos={ov['raw']['cos']:.4f} r2={ov['raw']['r2']:.4f} rl2={ov['raw']['rel_l2']:.4f} | "
+                  f"TXTIN cos={ov['txt_in']['cos']:.4f} r2={ov['txt_in']['r2']:.4f} rl2={ov['txt_in']['rel_l2']:.4f}")
 
     if use_mlp:
         with torch.no_grad():
@@ -529,9 +593,16 @@ def main():
             by_c[r["category"]][0].append(p)
             by_c[r["category"]][1].append(r["y"])
         cats_ev = {c: eval_both(v[0], v[1], txt_in_fn) for c, v in sorted(by_c.items())}
-        ho_summary[winner_name] = {"overall": ev_mlp, "by_category": cats_ev}
+        ho_summary[winner_name] = {"overall": ev_mlp, "by_quote_overlap": eval_ho_subsets(ho_preds_w, ho_tgts), "by_category": cats_ev}
         print(f"  {winner_name:<35} RAW cos={ev_mlp['raw']['cos']:.4f} r2={ev_mlp['raw']['r2']:.4f} rl2={ev_mlp['raw']['rel_l2']:.4f} | "
               f"TXTIN cos={ev_mlp['txt_in']['cos']:.4f} r2={ev_mlp['txt_in']['r2']:.4f} rl2={ev_mlp['txt_in']['rel_l2']:.4f}")
+        if unseen_recs:
+            with torch.no_grad():
+                us = eval_unseen(lambda r: adapter(make_feat(r, best_ridge_spec).to(args.device)).cpu())
+            unseen_summary[winner_name] = us
+            ov = us["overall"]
+            print(f"    UNSEEN-60: RAW cos={ov['raw']['cos']:.4f} r2={ov['raw']['r2']:.4f} rl2={ov['raw']['rel_l2']:.4f} | "
+                  f"TXTIN cos={ov['txt_in']['cos']:.4f} r2={ov['txt_in']['r2']:.4f} rl2={ov['txt_in']['rel_l2']:.4f}")
 
     # Export visual suite predicted embeddings (winner + helgard_mean4 + learned_mix) for frozen faf_image_bridge rendering!
     vis_out = out_dir / "vis_cond_exports"
@@ -578,6 +649,8 @@ def main():
         "winner": winner_name,
         "winner_ckpt_bytes": ckpt_bytes,
         "heldout_summary": ho_summary,
+        "unseen_alignment_by_category": unseen_align_summary,
+        "unseen_60_summary": unseen_summary,
         "probe_winner_pairs": dev_mlp_mp if use_mlp else dev_results[best_ridge_spec]["minimal_pairs"],
     }
     (out_dir / "qwen4_1200_report.json").write_text(json.dumps(report, indent=2))

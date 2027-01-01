@@ -9,6 +9,7 @@ for every prompt in visual_prompts.json.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -37,10 +38,20 @@ def main() -> None:
     ap.add_argument("--cfg-root", default="/home/davidwallace/models/Qwen-Image-2.1-Uncensored-GGUF/config")
     ap.add_argument("--te-path", default="/home/davidwallace/models/Qwen-Image-2.1-Uncensored-GGUF/text_encoders/qwen3vl_8b_bf16.safetensors")
     ap.add_argument("--dit-path", default="/home/davidwallace/faf-qwen-image-phase0/packs/turbo_dit_bf16.safetensors")
+    ap.add_argument("--dit-source", default="dequant_q8_0_gguf", help="official_bf16 or dequant_q8_0_gguf")
+    ap.add_argument("--dit-revision", default="", help="Optional HF commit SHA for official checkpoints")
     ap.add_argument("--vae-path", default="/home/davidwallace/models/Qwen-Image-2.1-Uncensored-GGUF/vae/qwen_image_2.1_vae_bf16.safetensors")
+    ap.add_argument("--reuse-cond-root", default="", help="Optional existing ref dir to reuse identical cond_bf16.bin & noise_f32.bin")
     ap.add_argument("--device-te", default="cpu")
     ap.add_argument("--device-dit", default="cuda:0")
     args = ap.parse_args()
+
+    def sha256_file(p: Path) -> str:
+        h = hashlib.sha256()
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
 
     items = json.loads(Path(args.prompts).read_text())
     out_root = Path(args.out_root)
@@ -48,68 +59,107 @@ def main() -> None:
     cfg_root = Path(args.cfg_root)
     lh, lw = args.res // 16, args.res // 16
     sigmas = np.array(TURBO_SAMPLE_SIGMAS + [0.0], dtype=np.float32)
+    sigmas_sha256 = hashlib.sha256(sigmas.tobytes()).hexdigest()
 
-    # 1. Encode all prompts with Qwen3-VL-8B loaded ONCE (pre-final-RMSNorm hook)
-    tok = AutoTokenizer.from_pretrained(str(cfg_root / "processor"), local_files_only=True)
-    sys_msg = [{"role": "system", "content": "Comprehend and analyze the provided prompt."}]
-    sys_toks = tok.apply_chat_template(sys_msg, tokenize=True, return_dict=False)
-    drop_idx = len(sys_toks[0]) if isinstance(sys_toks[0], list) else len(sys_toks)
+    dit_p = Path(args.dit_path)
+    dit_files = sorted(dit_p.glob("*.safetensors")) if dit_p.is_dir() else [dit_p]
+    dit_sha256 = {str(f.name): sha256_file(f) for f in dit_files}
+    te_sha256 = sha256_file(Path(args.te_path)) if not args.reuse_cond_root else "reused_from_" + Path(args.reuse_cond_root).name
+    vae_sha256 = sha256_file(Path(args.vae_path))
+    prov = {
+        "dit_source": args.dit_source,
+        "dit_path": str(dit_p),
+        "dit_revision": args.dit_revision,
+        "dit_files_sha256": dit_sha256,
+        "te_path": args.te_path,
+        "te_sha256": te_sha256,
+        "vae_path": args.vae_path,
+        "vae_sha256": vae_sha256,
+        "sigmas_f32": [round(float(x), 8) for x in sigmas],
+        "sigmas_sha256": sigmas_sha256,
+    }
+    print(f"[PROV] dit_source={args.dit_source} files={list(dit_sha256.keys())}", flush=True)
 
-    cfg = Qwen3VLConfig.from_pretrained(str(cfg_root / "text_encoder/config.json"), local_files_only=True)
-    te = Qwen3VLForConditionalGeneration(cfg).to(dtype=torch.bfloat16)
-    sd = {}
-    with safe_open(str(args.te_path), framework="pt", device="cpu") as f:
-        for k in f.keys():
-            t = f.get_tensor(k).to(dtype=torch.bfloat16)
-            if k.startswith("model.layers."):
-                sd["model.language_model.layers." + k[len("model.layers."):]] = t
-            elif k == "model.embed_tokens.weight":
-                sd["model.language_model.embed_tokens.weight"] = t
-            elif k == "model.norm.weight":
-                sd["model.language_model.norm.weight"] = t
-            elif k.startswith("visual."):
-                sd["model.visual." + k[len("visual."):]] = t
-            else:
-                sd[k] = t
-    res = te.load_state_dict(sd, strict=False)
-    missing_txt = [k for k in res.missing_keys if "language_model" in k or k.startswith("model.layers")]
-    assert not missing_txt, f"Missing Qwen3-VL text keys: {missing_txt[:10]}"
-    te.eval().to(args.device_te)
-    text_model = getattr(te.model, "language_model", te.model)
-
+    # 1. Encode all prompts with Qwen3-VL-8B loaded ONCE (or reuse identical cond_bf16.bin)
     conds = {}
-    for item in items:
-        d = out_root / item["id"]
-        d.mkdir(parents=True, exist_ok=True)
-        rendered = T2I_TEMPLATE.format(item["prompt"])
-        inp = tok([rendered], padding=True, padding_side="left", return_tensors="pt").to(args.device_te)
-        handle = text_model.norm.register_forward_hook(lambda m, a, o: a[0])
-        try:
-            with torch.no_grad():
-                out = te(input_ids=inp.input_ids, attention_mask=inp.attention_mask, output_hidden_states=True)
-        finally:
-            handle.remove()
-        mask = inp.attention_mask[0].bool()
-        h = out.hidden_states[-1][0][mask][drop_idx:].contiguous().cpu()
-        save_bf16(d / "cond_bf16.bin", h)
-        torch.ones(h.shape[0], dtype=torch.uint8).numpy().tofile(str(d / "cond_mask_u8.bin"))
-        sigmas.tofile(str(d / "sigmas_f32.bin"))
-        conds[item["id"]] = h
-        print(f"[TE] {item['id']} ({item['category']}): kept={h.shape[0]} rms={h.float().pow(2).mean().sqrt().item():.4f}", flush=True)
-    del te, sd
-    torch.cuda.empty_cache()
+    if args.reuse_cond_root:
+        rr = Path(args.reuse_cond_root)
+        for item in items:
+            pid = item["id"]
+            d = out_root / pid
+            d.mkdir(parents=True, exist_ok=True)
+            cb = (rr / pid / "cond_bf16.bin").read_bytes()
+            (d / "cond_bf16.bin").write_bytes(cb)
+            (d / "cond_mask_u8.bin").write_bytes((rr / pid / "cond_mask_u8.bin").read_bytes())
+            sigmas.tofile(str(d / "sigmas_f32.bin"))
+            h = torch.frombuffer(bytearray(cb), dtype=torch.bfloat16).reshape(-1, 4096).clone()
+            conds[pid] = h
+            print(f"[TE reuse] {pid}: kept={h.shape[0]}", flush=True)
+    else:
+        tok = AutoTokenizer.from_pretrained(str(cfg_root / "processor"), local_files_only=True)
+        sys_msg = [{"role": "system", "content": "Comprehend and analyze the provided prompt."}]
+        sys_toks = tok.apply_chat_template(sys_msg, tokenize=True, return_dict=False)
+        drop_idx = len(sys_toks[0]) if isinstance(sys_toks[0], list) else len(sys_toks)
 
-    # 2. Run DiT ONCE for all prompts
-    tr_cfg = {k: v for k, v in json.loads((cfg_root / "transformer/config.json").read_text()).items() if not k.startswith("_")}
-    tr = QwenImage21Transformer2DModel(**tr_cfg).to(dtype=torch.bfloat16)
-    tr_sd = {}
-    with safe_open(str(args.dit_path), framework="pt", device="cpu") as f:
-        for k in f.keys():
-            tr_sd[k] = f.get_tensor(k).to(dtype=torch.bfloat16)
-    tr.load_state_dict(tr_sd, strict=True)
+        cfg = Qwen3VLConfig.from_pretrained(str(cfg_root / "text_encoder/config.json"), local_files_only=True)
+        te = Qwen3VLForConditionalGeneration(cfg).to(dtype=torch.bfloat16)
+        sd = {}
+        with safe_open(str(args.te_path), framework="pt", device="cpu") as f:
+            for k in f.keys():
+                t = f.get_tensor(k).to(dtype=torch.bfloat16)
+                if k.startswith("model.layers."):
+                    sd["model.language_model.layers." + k[len("model.layers."):]] = t
+                elif k == "model.embed_tokens.weight":
+                    sd["model.language_model.embed_tokens.weight"] = t
+                elif k == "model.norm.weight":
+                    sd["model.language_model.norm.weight"] = t
+                elif k.startswith("visual."):
+                    sd["model.visual." + k[len("visual."):]] = t
+                else:
+                    sd[k] = t
+        res = te.load_state_dict(sd, strict=False)
+        missing_txt = [k for k in res.missing_keys if "language_model" in k or k.startswith("model.layers")]
+        assert not missing_txt, f"Missing Qwen3-VL text keys: {missing_txt[:10]}"
+        te.eval().to(args.device_te)
+        text_model = getattr(te.model, "language_model", te.model)
+
+        for item in items:
+            d = out_root / item["id"]
+            d.mkdir(parents=True, exist_ok=True)
+            rendered = T2I_TEMPLATE.format(item["prompt"])
+            inp = tok([rendered], padding=True, padding_side="left", return_tensors="pt").to(args.device_te)
+            handle = text_model.norm.register_forward_hook(lambda m, a, o: a[0])
+            try:
+                with torch.no_grad():
+                    out = te(input_ids=inp.input_ids, attention_mask=inp.attention_mask, output_hidden_states=True)
+            finally:
+                handle.remove()
+            mask = inp.attention_mask[0].bool()
+            h = out.hidden_states[-1][0][mask][drop_idx:].contiguous().cpu()
+            save_bf16(d / "cond_bf16.bin", h)
+            torch.ones(h.shape[0], dtype=torch.uint8).numpy().tofile(str(d / "cond_mask_u8.bin"))
+            sigmas.tofile(str(d / "sigmas_f32.bin"))
+            conds[item["id"]] = h
+            print(f"[TE] {item['id']} ({item['category']}): kept={h.shape[0]} rms={h.float().pow(2).mean().sqrt().item():.4f}", flush=True)
+        del te, sd
+        torch.cuda.empty_cache()
+
+    # 2. Run DiT ONCE for all prompts (supports sharded official HF directory OR single safetensors)
+    if dit_p.is_dir():
+        tr = QwenImage21Transformer2DModel.from_pretrained(str(dit_p), torch_dtype=torch.bfloat16, local_files_only=True)
+        tr_sd = None
+    else:
+        tr_cfg = {k: v for k, v in json.loads((cfg_root / "transformer/config.json").read_text()).items() if not k.startswith("_")}
+        tr = QwenImage21Transformer2DModel(**tr_cfg).to(dtype=torch.bfloat16)
+        tr_sd = {}
+        with safe_open(str(dit_p), framework="pt", device="cpu") as f:
+            for k in f.keys():
+                tr_sd[k] = f.get_tensor(k).to(dtype=torch.bfloat16)
+        tr.load_state_dict(tr_sd, strict=True)
     tr.eval().to(args.device_dit)
 
     finals = {}
+    noise_shas = {}
     img_shapes = [[(1, lh, lw)]]
     for item in items:
         pid = item["id"]
@@ -117,6 +167,7 @@ def main() -> None:
         g = torch.Generator("cpu").manual_seed(int(item["seed"]))
         z0 = torch.randn((1, 64, lh, lw), generator=g, dtype=torch.float32)
         save_f32(d / "noise_f32.bin", z0[0])
+        noise_shas[pid] = sha256_file(d / "noise_f32.bin")
 
         z = z0.to(args.device_dit, dtype=torch.float32)
         pe = conds[pid].unsqueeze(0).to(args.device_dit, dtype=torch.bfloat16)
@@ -173,14 +224,16 @@ def main() -> None:
             "category": item["category"],
             "seed": item["seed"],
             "cond_rows": int(conds[pid].shape[0]),
+            "noise_f32_sha256": noise_shas[pid],
+            "cond_bf16_sha256": sha256_file(d / "cond_bf16.bin"),
             "rgba_mean": [round(float(rgba[..., c].mean()), 2) for c in range(4)],
             "rgba_alpha_min_max": [int(rgba[..., 3].min()), int(rgba[..., 3].max())],
             "pct_transparent_lt128": round(float((rgba[..., 3] < 128).mean() * 100.0), 2),
         }
-        (d / "meta.json").write_text(json.dumps({**item, **rec}, indent=2))
+        (d / "meta.json").write_text(json.dumps({**item, **rec, "provenance": prov}, indent=2))
         summary.append(rec)
         print(f"[VAE] {pid}: RGBA mean={rec['rgba_mean']} alpha=[{rec['rgba_alpha_min_max'][0]}, {rec['rgba_alpha_min_max'][1]}] transp={rec['pct_transparent_lt128']}%", flush=True)
-    (out_root / "suite_summary.json").write_text(json.dumps(summary, indent=2))
+    (out_root / "suite_summary.json").write_text(json.dumps({"provenance": prov, "cases": summary}, indent=2))
     print(f"ALL {len(items)} VISUAL REGRESSION FIXTURES EXPORTED -> {out_root}")
 
 

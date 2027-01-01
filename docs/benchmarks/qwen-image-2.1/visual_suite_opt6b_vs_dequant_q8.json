@@ -1,0 +1,891 @@
+{
+  "vis_photo_irish": {
+    "provenance": {
+      "dit_ref_source": "dequant_q8_0_gguf",
+      "dit_ref_sha256": "f1482b096a69df161051171a2a45118ab3507b822d181092648861205030ec24",
+      "sigmas_f32": [
+        1.0,
+        0.97845298,
+        0.95418,
+        0.92662603,
+        0.89507997,
+        0.84514803,
+        0.70453399,
+        0.41456801,
+        0.0
+      ],
+      "sigmas_sha256": "fe5385494537d4b785034e9728ce82a163e0123ffba1f2d4b476688321a6e098",
+      "noise_f32_sha256": "9c5b2fe8700b54c1dc926e6b2fdac01de6182c5c86b1a1cb824d70b70a93e2a5",
+      "ref_meta": {
+        "id": "vis_photo_irish",
+        "category": "photorealism",
+        "seed": 1001,
+        "prompt": "Photorealistic editorial photograph of a weathered blue hexagonal Irish road signpost reading \"D\u00fan Laoghaire\" bolted to a mossy wooden post against dramatic Atlantic storm clouds, natural overcast daylight, 50mm lens, shallow depth of field.",
+        "cond_rows": 63,
+        "rgba_mean": [
+          115.17,
+          130.66,
+          147.93,
+          254.93
+        ],
+        "rgba_alpha_min_max": [
+          241,
+          255
+        ],
+        "pct_transparent_lt128": 0.0
+      }
+    },
+    "cond_bf16": {
+      "n": 258048,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 74.0,
+      "mae": 0.2945852747985295,
+      "rel_l2": 0.046910703819088295,
+      "cos": 0.9988995128504519,
+      "ref_rms": 11.906647583072237,
+      "test_rms": 11.904527703715887
+    },
+    "final_lat_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 1.8286629915237427,
+      "mae": 0.03151114659754228,
+      "rel_l2": 0.06766338674826348,
+      "cos": 0.9977184332954648,
+      "ref_rms": 1.1634127055025345,
+      "test_rms": 1.1660137917561608
+    },
+    "vae_in_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 6.318922162055969,
+      "mae": 0.11692669765447686,
+      "rel_l2": 0.06494271303475269,
+      "cos": 0.997899606528615,
+      "ref_rms": 4.435456810458596,
+      "test_rms": 4.446553677984136
+    },
+    "rgba_u8": {
+      "n": 4194304,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 233.0,
+      "mae": 1.8009424209594727,
+      "rel_l2": 0.05955210767645436,
+      "cos": 0.9982252323143426,
+      "ref_rms": 179.37259988342078,
+      "test_rms": 179.0074950778817,
+      "rgb": {
+        "n": 3145728,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 233.0,
+        "mae": 2.3200241724650064,
+        "rel_l2": 0.08462003661209444,
+        "cos": 0.9964133887642631,
+        "ref_rms": 145.72470820025734,
+        "test_rms": 145.26588787919331,
+        "psnr_db": 26.3107,
+        "ssim": 0.966609
+      },
+      "alpha": {
+        "n": 1048576,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 8.0,
+        "mae": 0.2436971664428711,
+        "rel_l2": 0.0019383541293444464,
+        "cos": 0.999998567080199,
+        "ref_rms": 254.93341604348495,
+        "test_rms": 254.69236076537572
+      },
+      "per_channel_mean_ref": [
+        115.17,
+        130.66,
+        147.93,
+        254.93
+      ],
+      "per_channel_mean_test": [
+        114.66,
+        130.22,
+        147.87,
+        254.69
+      ],
+      "per_channel_corr": [
+        0.98065,
+        0.97888,
+        0.98062,
+        0.39114
+      ],
+      "alpha_transp_pct_ref": 0.0,
+      "alpha_transp_pct_test": 0.0,
+      "alpha_mask_iou": 1.0,
+      "rgb_opaque_mae": 2.32
+    }
+  },
+  "vis_anatomy_hands": {
+    "provenance": {
+      "dit_ref_source": "dequant_q8_0_gguf",
+      "dit_ref_sha256": "f1482b096a69df161051171a2a45118ab3507b822d181092648861205030ec24",
+      "sigmas_f32": [
+        1.0,
+        0.97845298,
+        0.95418,
+        0.92662603,
+        0.89507997,
+        0.84514803,
+        0.70453399,
+        0.41456801,
+        0.0
+      ],
+      "sigmas_sha256": "fe5385494537d4b785034e9728ce82a163e0123ffba1f2d4b476688321a6e098",
+      "noise_f32_sha256": "79cdefc08560e28c3f9343422e04fcccb20a61bbcb1c7c36a1e3df70ee85cbfb",
+      "ref_meta": {
+        "id": "vis_anatomy_hands",
+        "category": "human_anatomy",
+        "seed": 1002,
+        "prompt": "Close-up natural light studio portrait of an elderly Irish ceramicist holding a glazed stoneware mug with both hands, showing natural wrinkles, realistic skin texture, and anatomically correct five fingers on each hand.",
+        "cond_rows": 49,
+        "rgba_mean": [
+          123.7,
+          110.93,
+          97.32,
+          254.92
+        ],
+        "rgba_alpha_min_max": [
+          249,
+          255
+        ],
+        "pct_transparent_lt128": 0.0
+      }
+    },
+    "cond_bf16": {
+      "n": 200704,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 74.0,
+      "mae": 0.266114810595707,
+      "rel_l2": 0.03798294570344192,
+      "cos": 0.9992783914990695,
+      "ref_rms": 11.609155786967118,
+      "test_rms": 11.601809142434023
+    },
+    "final_lat_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 2.3765622079372406,
+      "mae": 0.07021572898685297,
+      "rel_l2": 0.12227773815259335,
+      "cos": 0.9925707824239871,
+      "ref_rms": 1.1331316960001652,
+      "test_rms": 1.1385266273285959
+    },
+    "vae_in_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 10.9042649269104,
+      "mae": 0.2612528581773844,
+      "rel_l2": 0.12006060045836815,
+      "cos": 0.9928676213688749,
+      "ref_rms": 4.284549126953717,
+      "test_rms": 4.314682874147711
+    },
+    "rgba_u8": {
+      "n": 4194304,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 234.0,
+      "mae": 4.141285419464111,
+      "rel_l2": 0.06844431148139714,
+      "cos": 0.9976562075490678,
+      "ref_rms": 167.97108260766214,
+      "test_rms": 167.8446856181265,
+      "rgb": {
+        "n": 3145728,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 234.0,
+        "mae": 5.444205602010091,
+        "rel_l2": 0.10506819886584651,
+        "cos": 0.9944772696541494,
+        "ref_rms": 126.32066283605147,
+        "test_rms": 126.2465745089793,
+        "psnr_db": 25.6719,
+        "ssim": 0.929411
+      },
+      "alpha": {
+        "n": 1048576,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 4.0,
+        "mae": 0.23252487182617188,
+        "rel_l2": 0.0018919778205483532,
+        "cos": 0.9999985915956915,
+        "ref_rms": 254.92431973341039,
+        "test_rms": 254.70131769434786
+      },
+      "per_channel_mean_ref": [
+        123.7,
+        110.93,
+        97.32,
+        254.92
+      ],
+      "per_channel_mean_test": [
+        122.78,
+        110.13,
+        96.37,
+        254.7
+      ],
+      "per_channel_corr": [
+        0.97787,
+        0.97731,
+        0.97355,
+        0.40071
+      ],
+      "alpha_transp_pct_ref": 0.0,
+      "alpha_transp_pct_test": 0.0,
+      "alpha_mask_iou": 1.0,
+      "rgb_opaque_mae": 5.4442
+    }
+  },
+  "vis_typography_harbor": {
+    "provenance": {
+      "dit_ref_source": "dequant_q8_0_gguf",
+      "dit_ref_sha256": "f1482b096a69df161051171a2a45118ab3507b822d181092648861205030ec24",
+      "sigmas_f32": [
+        1.0,
+        0.97845298,
+        0.95418,
+        0.92662603,
+        0.89507997,
+        0.84514803,
+        0.70453399,
+        0.41456801,
+        0.0
+      ],
+      "sigmas_sha256": "fe5385494537d4b785034e9728ce82a163e0123ffba1f2d4b476688321a6e098",
+      "noise_f32_sha256": "b4676bbff1108da85ac3ee3456c2cfa3d95b27c0c4c75b7df76d0f2cdcc005e1",
+      "ref_meta": {
+        "id": "vis_typography_harbor",
+        "category": "typography",
+        "seed": 1003,
+        "prompt": "Vintage painted wooden harbour sign mounted on a stone pier reading \"QUIET COVE HARBOR\" in crisp serif capital letters with subtle salt-air weathering, soft morning sunlight.",
+        "cond_rows": 44,
+        "rgba_mean": [
+          138.59,
+          133.65,
+          117.84,
+          254.92
+        ],
+        "rgba_alpha_min_max": [
+          249,
+          255
+        ],
+        "pct_transparent_lt128": 0.0
+      }
+    },
+    "cond_bf16": {
+      "n": 180224,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 74.0,
+      "mae": 0.28142545778643,
+      "rel_l2": 0.034645711474073394,
+      "cos": 0.9993996738649413,
+      "ref_rms": 13.221382628684754,
+      "test_rms": 13.21102756787384
+    },
+    "final_lat_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 2.8829151391983032,
+      "mae": 0.11268040228101339,
+      "rel_l2": 0.2103222788800184,
+      "cos": 0.977886699002947,
+      "ref_rms": 1.1708924350496852,
+      "test_rms": 1.171125922923316
+    },
+    "vae_in_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 9.964219570159912,
+      "mae": 0.4166505463781147,
+      "rel_l2": 0.2054796147484158,
+      "cos": 0.9789227010784592,
+      "ref_rms": 4.380399390740237,
+      "test_rms": 4.387143709982172
+    },
+    "rgba_u8": {
+      "n": 4194304,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 249.0,
+      "mae": 10.42305612564087,
+      "rel_l2": 0.18655224497637773,
+      "cos": 0.9825986604352253,
+      "ref_rms": 183.54432907605477,
+      "test_rms": 183.53937295403477,
+      "rgb": {
+        "n": 3145728,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 249.0,
+        "mae": 13.87655512491862,
+        "rel_l2": 0.25926154659296147,
+        "cos": 0.9663948846016855,
+        "ref_rms": 152.49996164352686,
+        "test_rms": 152.5142788721611,
+        "psnr_db": 16.1906,
+        "ssim": 0.857852
+      },
+      "alpha": {
+        "n": 1048576,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 15.0,
+        "mae": 0.06255912780761719,
+        "rel_l2": 0.0009946431596991176,
+        "cos": 0.9999995175603371,
+        "ref_rms": 254.9222784302793,
+        "test_rms": 254.8823060115298
+      },
+      "per_channel_mean_ref": [
+        138.59,
+        133.65,
+        117.84,
+        254.92
+      ],
+      "per_channel_mean_test": [
+        137.45,
+        132.9,
+        118.06,
+        254.88
+      ],
+      "per_channel_corr": [
+        0.84717,
+        0.87359,
+        0.9066,
+        0.68289
+      ],
+      "alpha_transp_pct_ref": 0.0,
+      "alpha_transp_pct_test": 0.0,
+      "alpha_mask_iou": 1.0,
+      "rgb_opaque_mae": 13.8766
+    }
+  },
+  "vis_spatial_books": {
+    "provenance": {
+      "dit_ref_source": "dequant_q8_0_gguf",
+      "dit_ref_sha256": "f1482b096a69df161051171a2a45118ab3507b822d181092648861205030ec24",
+      "sigmas_f32": [
+        1.0,
+        0.97845298,
+        0.95418,
+        0.92662603,
+        0.89507997,
+        0.84514803,
+        0.70453399,
+        0.41456801,
+        0.0
+      ],
+      "sigmas_sha256": "fe5385494537d4b785034e9728ce82a163e0123ffba1f2d4b476688321a6e098",
+      "noise_f32_sha256": "21ad57cb0026b2fd11b3ba3ec4d3eca6355005f7224520ba3002e4dea401b527",
+      "ref_meta": {
+        "id": "vis_spatial_books",
+        "category": "spatial_relationships",
+        "seed": 1004,
+        "prompt": "Clean overhead flat-lay photograph on a pale oak desk: exactly three hardcover books stacked on the left (red bottom, blue middle, green top), a white ceramic coffee cup centered to the right of the books, and a brass fountain pen lying diagonally below the cup.",
+        "cond_rows": 64,
+        "rgba_mean": [
+          166.51,
+          148.17,
+          117.97,
+          254.99
+        ],
+        "rgba_alpha_min_max": [
+          253,
+          255
+        ],
+        "pct_transparent_lt128": 0.0
+      }
+    },
+    "cond_bf16": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 74.0,
+      "mae": 0.2640953972004354,
+      "rel_l2": 0.03486560419315548,
+      "cos": 0.9993920226288869,
+      "ref_rms": 11.939231340785105,
+      "test_rms": 11.930075384331374
+    },
+    "final_lat_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 2.790221691131592,
+      "mae": 0.041331231830906756,
+      "rel_l2": 0.10099759676632596,
+      "cos": 0.9949081416987335,
+      "ref_rms": 1.1204810243013659,
+      "test_rms": 1.1220996440938131
+    },
+    "vae_in_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 8.646339297294617,
+      "mae": 0.15326530557060378,
+      "rel_l2": 0.10358845406027942,
+      "cos": 0.9946435593362724,
+      "ref_rms": 4.006188114061835,
+      "test_rms": 4.0120118885057225
+    },
+    "rgba_u8": {
+      "n": 4194304,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 213.0,
+      "mae": 2.62902569770813,
+      "rel_l2": 0.06068392935266916,
+      "cos": 0.9981601361224196,
+      "ref_rms": 185.94375143681674,
+      "test_rms": 186.06451044095274,
+      "rgb": {
+        "n": 3145728,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 213.0,
+        "mae": 3.4932661056518555,
+        "rel_l2": 0.0833639920935119,
+        "cos": 0.9965307912084538,
+        "ref_rms": 156.2898089892475,
+        "test_rms": 156.49996031231524,
+        "psnr_db": 25.8326,
+        "ssim": 0.949867
+      },
+      "alpha": {
+        "n": 1048576,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 3.0,
+        "mae": 0.036304473876953125,
+        "rel_l2": 0.0007474059746148173,
+        "cos": 0.9999997297182197,
+        "ref_rms": 254.99176773358846,
+        "test_rms": 254.9574385054433
+      },
+      "per_channel_mean_ref": [
+        166.51,
+        148.17,
+        117.97,
+        254.99
+      ],
+      "per_channel_mean_test": [
+        166.96,
+        148.57,
+        118.39,
+        254.96
+      ],
+      "per_channel_corr": [
+        0.97564,
+        0.97529,
+        0.96614,
+        0.3804
+      ],
+      "alpha_transp_pct_ref": 0.0,
+      "alpha_transp_pct_test": 0.0,
+      "alpha_mask_iou": 1.0,
+      "rgb_opaque_mae": 3.4933
+    }
+  },
+  "vis_multilingual_jp": {
+    "provenance": {
+      "dit_ref_source": "dequant_q8_0_gguf",
+      "dit_ref_sha256": "f1482b096a69df161051171a2a45118ab3507b822d181092648861205030ec24",
+      "sigmas_f32": [
+        1.0,
+        0.97845298,
+        0.95418,
+        0.92662603,
+        0.89507997,
+        0.84514803,
+        0.70453399,
+        0.41456801,
+        0.0
+      ],
+      "sigmas_sha256": "fe5385494537d4b785034e9728ce82a163e0123ffba1f2d4b476688321a6e098",
+      "noise_f32_sha256": "18ef1c00b27db53a615f6a4f0a4bfce70634e6f31d71696e65092f6458e3d7c0",
+      "ref_meta": {
+        "id": "vis_multilingual_jp",
+        "category": "multilingual_text",
+        "seed": 1005,
+        "prompt": "Warm evening photograph of a wooden noren curtain outside a Kyoto teahouse printed with the Japanese text \"\u9759\u304b\u306a\u8336\u5c4b\" in crisp white brushwork, glowing paper lantern beside the sliding door.",
+        "cond_rows": 48,
+        "rgba_mean": [
+          59.99,
+          44.0,
+          26.28,
+          254.99
+        ],
+        "rgba_alpha_min_max": [
+          251,
+          255
+        ],
+        "pct_transparent_lt128": 0.0
+      }
+    },
+    "cond_bf16": {
+      "n": 196608,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 74.0,
+      "mae": 0.26722325508793193,
+      "rel_l2": 0.036223180091799125,
+      "cos": 0.9993469464831709,
+      "ref_rms": 11.833588814073593,
+      "test_rms": 11.795834713066562
+    },
+    "final_lat_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 2.51816725730896,
+      "mae": 0.0758876982759096,
+      "rel_l2": 0.12231689959271944,
+      "cos": 0.9925111569909764,
+      "ref_rms": 1.1507591896149956,
+      "test_rms": 1.1494030425818054
+    },
+    "vae_in_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 8.417766571044922,
+      "mae": 0.2816681134861434,
+      "rel_l2": 0.12319606247304361,
+      "cos": 0.9924001825379876,
+      "ref_rms": 4.215619647768829,
+      "test_rms": 4.208660963997079
+    },
+    "rgba_u8": {
+      "n": 4194304,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 253.0,
+      "mae": 3.452826738357544,
+      "rel_l2": 0.07891957716630806,
+      "cos": 0.9968914653706638,
+      "ref_rms": 139.98933349489815,
+      "test_rms": 140.19405306305933,
+      "rgb": {
+        "n": 3145728,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 253.0,
+        "mae": 4.588091214497884,
+        "rel_l2": 0.1910914747863708,
+        "cos": 0.9819559531193193,
+        "ref_rms": 66.75545943956712,
+        "test_rms": 67.3832889758969,
+        "psnr_db": 26.0162,
+        "ssim": 0.934699
+      },
+      "alpha": {
+        "n": 1048576,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 5.0,
+        "mae": 0.04703330993652344,
+        "rel_l2": 0.0008513769388138091,
+        "cos": 0.999999653451951,
+        "ref_rms": 254.98858773368696,
+        "test_rms": 254.94306650184447
+      },
+      "per_channel_mean_ref": [
+        59.99,
+        44.0,
+        26.28,
+        254.99
+      ],
+      "per_channel_mean_test": [
+        61.13,
+        44.76,
+        26.69,
+        254.94
+      ],
+      "per_channel_corr": [
+        0.97612,
+        0.9644,
+        0.94796,
+        0.40885
+      ],
+      "alpha_transp_pct_ref": 0.0,
+      "alpha_transp_pct_test": 0.0,
+      "alpha_mask_iou": 1.0,
+      "rgb_opaque_mae": 4.5881
+    }
+  },
+  "vis_composition_cafe": {
+    "provenance": {
+      "dit_ref_source": "dequant_q8_0_gguf",
+      "dit_ref_sha256": "f1482b096a69df161051171a2a45118ab3507b822d181092648861205030ec24",
+      "sigmas_f32": [
+        1.0,
+        0.97845298,
+        0.95418,
+        0.92662603,
+        0.89507997,
+        0.84514803,
+        0.70453399,
+        0.41456801,
+        0.0
+      ],
+      "sigmas_sha256": "fe5385494537d4b785034e9728ce82a163e0123ffba1f2d4b476688321a6e098",
+      "noise_f32_sha256": "e2bd775e0e21dbfcf287079f5238a77afcf8045255dfec9b5a93e5ec3b00d851",
+      "ref_meta": {
+        "id": "vis_composition_cafe",
+        "category": "complex_composition",
+        "seed": 1006,
+        "prompt": "Architectural interior photograph of a sunlit corner cafe with black-and-white hexagonal floor tiles, two bentwood chairs at a round marble table, a framed botanical print on the sage-green wall, and rain streaks on the arched window overlooking a cobblestone street.",
+        "cond_rows": 64,
+        "rgba_mean": [
+          115.48,
+          115.14,
+          93.94,
+          254.94
+        ],
+        "rgba_alpha_min_max": [
+          238,
+          255
+        ],
+        "pct_transparent_lt128": 0.0
+      }
+    },
+    "cond_bf16": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 74.0,
+      "mae": 0.2747236986178905,
+      "rel_l2": 0.04139287522331971,
+      "cos": 0.9991455451208766,
+      "ref_rms": 11.299003472795532,
+      "test_rms": 11.31509101589225
+    },
+    "final_lat_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 2.0596216581761837,
+      "mae": 0.04172230017330392,
+      "rel_l2": 0.07756831490287484,
+      "cos": 0.9970042522157736,
+      "ref_rms": 1.198896715925182,
+      "test_rms": 1.202328900157793
+    },
+    "vae_in_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 6.365054562687874,
+      "mae": 0.15487587712768067,
+      "rel_l2": 0.07757470336466753,
+      "cos": 0.9970072042235978,
+      "ref_rms": 4.4077330298156125,
+      "test_rms": 4.42283355807625
+    },
+    "rgba_u8": {
+      "n": 4194304,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 237.0,
+      "mae": 2.2597551345825195,
+      "rel_l2": 0.06396897548200377,
+      "cos": 0.997952859700421,
+      "ref_rms": 171.23929100522957,
+      "test_rms": 171.1272494054712,
+      "rgb": {
+        "n": 3145728,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 237.0,
+        "mae": 2.97800350189209,
+        "rel_l2": 0.0957876084241714,
+        "cos": 0.9954083601305522,
+        "ref_rms": 132.03381036627144,
+        "test_rms": 131.90488134350548,
+        "psnr_db": 26.0909,
+        "ssim": 0.953491
+      },
+      "alpha": {
+        "n": 1048576,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 6.0,
+        "mae": 0.1050100326538086,
+        "rel_l2": 0.0012735539126082923,
+        "cos": 0.9999992667984319,
+        "ref_rms": 254.93685080110563,
+        "test_rms": 254.83612143806567
+      },
+      "per_channel_mean_ref": [
+        115.48,
+        115.14,
+        93.94,
+        254.94
+      ],
+      "per_channel_mean_test": [
+        115.07,
+        114.88,
+        93.83,
+        254.84
+      ],
+      "per_channel_corr": [
+        0.98462,
+        0.98514,
+        0.98758,
+        0.58475
+      ],
+      "alpha_transp_pct_ref": 0.0,
+      "alpha_transp_pct_test": 0.0,
+      "alpha_mask_iou": 1.0,
+      "rgb_opaque_mae": 2.978
+    }
+  },
+  "vis_transparency_badge": {
+    "provenance": {
+      "dit_ref_source": "dequant_q8_0_gguf",
+      "dit_ref_sha256": "f1482b096a69df161051171a2a45118ab3507b822d181092648861205030ec24",
+      "sigmas_f32": [
+        1.0,
+        0.97845298,
+        0.95418,
+        0.92662603,
+        0.89507997,
+        0.84514803,
+        0.70453399,
+        0.41456801,
+        0.0
+      ],
+      "sigmas_sha256": "fe5385494537d4b785034e9728ce82a163e0123ffba1f2d4b476688321a6e098",
+      "noise_f32_sha256": "5e42887a046222ff383cfe1a10e941341c3601126987214878bcdab01cca0e82",
+      "ref_meta": {
+        "id": "vis_transparency_badge",
+        "category": "transparency",
+        "seed": 1007,
+        "prompt": "Isolated glassmorphic red circular emblem badge containing a crisp white plus symbol, centered on a completely transparent background with clean anti-aliased edges and zero drop-shadow box.",
+        "cond_rows": 43,
+        "rgba_mean": [
+          178.02,
+          63.89,
+          164.87,
+          85.72
+        ],
+        "rgba_alpha_min_max": [
+          0,
+          255
+        ],
+        "pct_transparent_lt128": 66.6
+      }
+    },
+    "cond_bf16": {
+      "n": 176128,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 74.0,
+      "mae": 0.2976591786326364,
+      "rel_l2": 0.03795673832617204,
+      "cos": 0.9992869649621576,
+      "ref_rms": 12.88635408580174,
+      "test_rms": 12.827004253696126
+    },
+    "final_lat_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 0.19724857807159424,
+      "mae": 0.009519403250820901,
+      "rel_l2": 0.010182398352092102,
+      "cos": 0.9999481606598573,
+      "ref_rms": 1.3617540013220495,
+      "test_rms": 1.3617820137015229
+    },
+    "vae_in_f32": {
+      "n": 262144,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 0.6113238334655762,
+      "mae": 0.03578582021742473,
+      "rel_l2": 0.011071188678083543,
+      "cos": 0.9999387895105389,
+      "ref_rms": 4.703176024750756,
+      "test_rms": 4.704733719966237
+    },
+    "rgba_u8": {
+      "n": 4194304,
+      "nans_ref": 0,
+      "nans_test": 0,
+      "max_abs": 55.0,
+      "mae": 0.4130403995513916,
+      "rel_l2": 0.007193537629565984,
+      "cos": 0.9999749200772624,
+      "ref_rms": 154.1774492981316,
+      "test_rms": 153.97930872695613,
+      "rgb": {
+        "n": 3145728,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 55.0,
+        "mae": 0.4897391001383464,
+        "rel_l2": 0.007781321265834897,
+        "cos": 0.9999707362465052,
+        "ref_rms": 156.43137071961914,
+        "test_rms": 156.2043351097304,
+        "psnr_db": 46.4233,
+        "ssim": 0.997034
+      },
+      "alpha": {
+        "n": 1048576,
+        "nans_ref": 0,
+        "nans_test": 0,
+        "max_abs": 30.0,
+        "mae": 0.18294429779052734,
+        "rel_l2": 0.004682815061225822,
+        "cos": 0.999989288765219,
+        "ref_rms": 147.2087709773267,
+        "test_rms": 147.1024375831556
+      },
+      "per_channel_mean_ref": [
+        178.02,
+        63.89,
+        164.87,
+        85.72
+      ],
+      "per_channel_mean_test": [
+        177.78,
+        64.02,
+        164.61,
+        85.75
+      ],
+      "per_channel_corr": [
+        0.99947,
+        0.99972,
+        0.99987,
+        0.99998
+      ],
+      "alpha_transp_pct_ref": 66.601,
+      "alpha_transp_pct_test": 66.593,
+      "alpha_mask_iou": 0.99984,
+      "rgb_opaque_mae": 0.7883
+    }
+  }
+}

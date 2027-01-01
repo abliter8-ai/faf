@@ -223,16 +223,52 @@ int main(int argc, char **argv) {
         std::string p0 = j0.find("prompt")->as_string("prompt");
         std::string rendered = render_t2i_template(p0);
         auto ids = tok.encode(rendered);
+        // 1. Verify read-only probe non-interference vs unprobed production forward().
+        sess.reset();
+        std::vector<float> logits_unprobed = sess.forward(ids, 1, nullptr);
+        int32_t a_unprobed = argmax_f32(logits_unprobed);
+
         std::unordered_map<std::string, TapInfo> t1, t2;
         int32_t a1 = -1, a2 = -1;
-        run_one(ids, t1, a1);
-        run_one(ids, t2, a2);
-        bool ok = (a1 == a2);
+        std::vector<float> logits_p1;
+        auto run_one_lg = [&](std::unordered_map<std::string, TapInfo> &out, int32_t &top1, std::vector<float> &lg_out) {
+            out.clear();
+            for (const auto &w : wanted) out[w] = TapInfo{w, {}, 0, 0};
+            Qwen4MoeProbe probe = [&](const std::string &name, const void *dev, int64_t rows, int64_t cols,
+                                      ProbeType type) {
+                auto it = out.find(name);
+                if (it == out.end()) return;
+                if (type != ProbeType::BF16) {
+                    std::fprintf(stderr, "unexpected probe type for %s\n", name.c_str());
+                    std::exit(1);
+                }
+                it->second.rows = rows;
+                it->second.cols = cols;
+                it->second.bf16.resize((size_t)(rows * cols));
+                FAF_HIP_CHECK(hipMemcpy(it->second.bf16.data(), dev,
+                                          (size_t)(rows * cols) * sizeof(uint16_t),
+                                          hipMemcpyDeviceToHost),
+                              "probe copy ", name);
+            };
+            sess.reset();
+            lg_out = sess.forward(ids, 1, probe);
+            top1 = argmax_f32(lg_out);
+        };
+        std::vector<float> logits_p2;
+        run_one_lg(t1, a1, logits_p1);
+        run_one_lg(t2, a2, logits_p2);
+
+        bool probe_exact = (logits_unprobed.size() == logits_p1.size() &&
+                            std::memcmp(logits_unprobed.data(), logits_p1.data(),
+                                        logits_unprobed.size() * sizeof(float)) == 0);
+        bool ok = probe_exact && (a_unprobed == a1) && (a1 == a2);
         for (const auto &w : wanted) {
             if (t1[w].bf16 != t2[w].bf16) ok = false;
         }
-        std::fprintf(stderr, "verify_det: argmax=%d vs %d, all_taps_exact=%s\n",
-                     (int)a1, (int)a2, ok ? "TRUE" : "FALSE");
+        std::fprintf(stderr,
+                     "verify_det: unprobed_argmax=%d probed_argmax=%d/%d logits_bit_identical=%s all_taps_exact=%s\n",
+                     (int)a_unprobed, (int)a1, (int)a2,
+                     probe_exact ? "TRUE" : "FALSE", ok ? "TRUE" : "FALSE");
         if (!ok) return 3;
     }
 
