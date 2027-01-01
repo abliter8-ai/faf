@@ -96,7 +96,7 @@ Profiled stage breakdown (`irish_00`, precomputed `cond_bf16.bin`, 33 rows):
 - **`opt5` vs `opt6b`:**
   - `final_lat`: `727,873 / 1,048,576` B (`260,813 / 262,144` floats), `max_abs=3.22914, rel_l2=4.0508e-2, cos=0.999179287`.
   - `rgba_u8`: `1,181,208 / 4,194,304` B, `max=205`, RGB `1,173,649` (`mae=0.641857, rel_l2=3.0503e-2, cos=0.999536651`), Alpha `7,559` (`max=3, mae=0.007216, rel_l2=3.3435e-4, cos=0.999999944`). `988,172` diffs are `±1`, `122,099` are `±2`; the `205` outlier is a single left-corner chamfer flip on the blue signpost.
-  - Block 0 drift (`opt6` vs `opt5`): `max_abs=1, rel_l2=3.1559e-4, cos=0.99999995` (FlashAttn-2 `BC=32` online softmax + `exp2f` summation order, amplified across 48 layers × 8 steps).
+  - Block 0 drift (`opt6` vs `opt5`): `max_abs=1, rel_l2=3.1559e-4, cos=0.99999995` (FlashAttn-2 `BC=32` online softmax + `exp2f` summation order, amplified across 32 layers × 8 steps).
 
 #### Isolated Decoder-Only Comparison (Decoding `irish_00_opt5/final_lat_f32.bin`, `[64, 64, 64]`)
 | Decoder | Time | `rgba_u8.bin` SHA-256 | `faf.png` SHA-256 |
