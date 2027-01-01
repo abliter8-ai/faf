@@ -65,6 +65,8 @@ private:
     ResBlock load_res(const std::string &prefix, int64_t cin, int64_t cout);
     DeviceBuffer<float> run_res(const ResBlock &rb, const float *x, int64_t H, int64_t W,
                                 hipStream_t stream, VaeProfile *profile, void *ws = nullptr);
+    void run_res_into(const ResBlock &rb, const float *x, float *out, int64_t H, int64_t W,
+                      hipStream_t stream, VaeProfile *profile, void *pool);
 
     std::unique_ptr<FafDevice> w_;
     // post_quant conv2 [64, 64, 1, 1] + decoder.conv1 [1152, 64, 3, 3]

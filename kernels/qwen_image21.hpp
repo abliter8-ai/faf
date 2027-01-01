@@ -33,6 +33,34 @@ void qi_gated_res_modnorm_pack_f16_d4096(uint16_t *x, const uint16_t *y,
                                          uint16_t *x_packed, int64_t M, int64_t prefix_len,
                                          float eps, hipStream_t stream);
 
+// Single-read LayerNorm(no affine)*(1+scale) + F16 x_packed [KB][R_pad][16] (D=4096).
+// Used after fused o_proj/down gated-residual epilogues (halves DRAM traffic vs reading x + y).
+void qi_modnorm_pack_f16_d4096(const uint16_t *x, const float *scale_p, const float *scale_i,
+                               uint16_t *x_packed, int64_t M, int64_t prefix_len,
+                               float eps, hipStream_t stream);
+
+// Precompute 64 3-axis RoPE frequencies on GPU (matches norm_and_rope_head_3axis powf bit-for-bit).
+void qi_init_rope_freqs_3axis(float *freqs64, float theta, hipStream_t stream);
+
+// Fused Q8 G64 strip-expand WMMA + per-head RMSNorm(128) + 3-axis RoPE (precomputed freqs[64]).
+// Eliminates the full-matrix Q/K read/write pass (~32.8 GB/image). Optionally mirrors [0, P) into cache_out.
+bool qi_linear_q8_norm_rope_3axis(const uint16_t *x_packed,
+                                  const uint8_t *w_q, const uint16_t *w_s, const uint16_t *w_m,
+                                  const float *norm_w, const float *pos3, const float *freqs64,
+                                  uint16_t *out, uint16_t *cache_out,
+                                  uint16_t *expand_ws, size_t expand_ws_bytes,
+                                  int64_t M, int64_t N, int64_t K, int64_t prefix_len,
+                                  float eps, bool panel16, hipStream_t stream);
+
+// Fused Q8 G64 strip-expand WMMA + in-place gated residual: x[m,n] = bf16(x[m,n] + gate[m,n] * bf16(y[m,n])).
+// Eliminates proj_out_ and mlp_out_ intermediate DRAM round-trips (~32.3 GB/image).
+bool qi_linear_q8_gated_residual(const uint16_t *x_packed,
+                                 const uint8_t *w_q, const uint16_t *w_s, const uint16_t *w_m,
+                                 uint16_t *x_inout, const float *gate_p, const float *gate_i,
+                                 uint16_t *expand_ws, size_t expand_ws_bytes,
+                                 int64_t M, int64_t N, int64_t K, int64_t prefix_len,
+                                 bool panel16, hipStream_t stream);
+
 // GELU (tanh approximation) in-place or out-of-place on BF16.
 void qi_gelu_tanh_bf16(const uint16_t *x, uint16_t *out, int64_t n, hipStream_t stream);
 

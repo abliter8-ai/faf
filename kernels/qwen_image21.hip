@@ -981,6 +981,293 @@ __device__ __forceinline__ uint32_t qi_bf16_pair_to_f16x2(uint32_t bf16_pair) {
 
 template <bool P16>
 __global__ void __launch_bounds__(256)
+k_qi_expand_single_q8_g64(const uint8_t *__restrict__ codes, const uint16_t *__restrict__ scale,
+                          const uint16_t *__restrict__ minv, uint16_t *__restrict__ out_f16,
+                          int64_t n0, int64_t N_strip, int64_t N_full, int64_t K) {
+    const int64_t KT32 = K >> 5, KT16 = K >> 4, np_s = N_strip >> 4;
+    const int64_t total_rows = np_s * KT32 * 16;
+    const int64_t tid = (int64_t)blockIdx.x * 256 + threadIdx.x;
+    if (tid >= total_rows) return;
+    const int64_t rr = tid & 15, t = tid >> 4, c = t % KT32, p_local = t / KT32;
+    const int64_t p = (n0 >> 4) + p_local;
+    if (p * 16 >= N_full) return;
+    uint4 q0, q1;
+    int64_t at;
+    if constexpr (P16) {
+        const uint8_t *tp0 = codes + (p * KT16 + (c << 1)) * 256;
+        q0 = reinterpret_cast<const uint4 *>(tp0)[rr];
+        q1 = reinterpret_cast<const uint4 *>(tp0 + 256)[rr];
+        at = (p * (K / 64) + (c * 32) / 64) * 16 + rr;
+    } else {
+        const int64_t raw_row = p * 16 + rr;
+        const int64_t n_row = raw_row < N_full ? raw_row : (N_full - 1);
+        const uint8_t *rp = codes + n_row * K;
+        q0 = *reinterpret_cast<const uint4 *>(rp + c * 32);
+        q1 = *reinterpret_cast<const uint4 *>(rp + c * 32 + 16);
+        at = n_row * (K / 64) + (c * 32) / 64;
+    }
+    const wmma_f16x2 sc = wmma_bf16_bits_to_f16x2(scale[at]);
+    const wmma_f16x2 mn = wmma_bf16_bits_to_f16x2(minv[at]);
+    uint32_t d0[8], d1[8];
+    wmma_q8_word_to_f16(q0.x, sc, mn, d0);     wmma_q8_word_to_f16(q0.y, sc, mn, d0 + 2);
+    wmma_q8_word_to_f16(q0.z, sc, mn, d0 + 4); wmma_q8_word_to_f16(q0.w, sc, mn, d0 + 6);
+    wmma_q8_word_to_f16(q1.x, sc, mn, d1);     wmma_q8_word_to_f16(q1.y, sc, mn, d1 + 2);
+    wmma_q8_word_to_f16(q1.z, sc, mn, d1 + 4); wmma_q8_word_to_f16(q1.w, sc, mn, d1 + 6);
+    uint4 *dst0 = reinterpret_cast<uint4 *>(out_f16 + (((c << 1) * np_s + p_local) * 256)) + rr * 2;
+    dst0[0] = make_uint4(d0[0], d0[1], d0[2], d0[3]);
+    dst0[1] = make_uint4(d0[4], d0[5], d0[6], d0[7]);
+    uint4 *dst1 = reinterpret_cast<uint4 *>(out_f16 + ((((c << 1) + 1) * np_s + p_local) * 256)) + rr * 2;
+    dst1[0] = make_uint4(d1[0], d1[1], d1[2], d1[3]);
+    dst1[1] = make_uint4(d1[4], d1[5], d1[6], d1[7]);
+}
+
+// Fused 4x4 FP16 WMMA + per-head RMSNorm(128) + 3-axis RoPE epilogue (BN=128 = 1 complete head!).
+// Requires single strip covering all N (N % 128 == 0). Never early-returns a subset of waves before __syncthreads.
+template <bool FullM>
+__global__ void __launch_bounds__(128, 2)
+k_qi_wmma_4x4_norm_rope_3axis(const uint16_t *__restrict__ xp, const uint16_t *__restrict__ wb,
+                              const float *__restrict__ norm_w, const float *__restrict__ pos3,
+                              const float *__restrict__ freqs64,
+                              uint16_t *__restrict__ out, uint16_t *__restrict__ cache_out,
+                              int64_t M, int64_t R_pad, int64_t N, int64_t K,
+                              int64_t prefix_len, float eps) {
+    const int64_t bx = (int64_t)blockIdx.x, by = (int64_t)blockIdx.y;
+    if (by * 128 >= M) return;
+    const int wave = (int)(threadIdx.x >> 5), lane = (int)(threadIdx.x & 31);
+    const int wm = wave >> 1, wn = wave & 1;
+    const int64_t m0 = by * 128 + (int64_t)wm * 64;
+    const int64_t n_tile_w = bx * 8 + wn * 4;
+    const int64_t ns_tiles = N >> 4, K16 = K >> 4;
+    wmma_f32x8 acc[4][4] = {};
+    if (m0 < M) {
+        const int live_r = FullM ? 4 : (int)(((R_pad - m0) >> 4) < 4 ? ((R_pad - m0) >> 4) : 4);
+#if defined(__gfx1151__)
+        wmma_f16_4x4_packed_kloop_3bank(
+            xp + (m0 + (lane & 15)) * 16, wb + (n_tile_w * 16 + (lane & 15)) * 16,
+            (uint64_t)R_pad * 32, (uint64_t)ns_tiles * 512, K16, acc, live_r);
+#else
+        (void)live_r; (void)ns_tiles; (void)K16;
+#endif
+    }
+
+    auto pick_acc = [&](int r, int c) -> wmma_f32x8 {
+        int t = (c << 2) | r;
+        switch (t) {
+            case 0: return acc[0][0]; case 1: return acc[1][0]; case 2: return acc[2][0]; case 3: return acc[3][0];
+            case 4: return acc[0][1]; case 5: return acc[1][1]; case 6: return acc[2][1]; case 7: return acc[3][1];
+            case 8: return acc[0][2]; case 9: return acc[1][2]; case 10: return acc[2][2]; case 11: return acc[3][2];
+            case 12: return acc[0][3]; case 13: return acc[1][3]; case 14: return acc[2][3]; default: return acc[3][3];
+        }
+    };
+
+    __shared__ __attribute__((aligned(16))) uint16_t out_lds[2][16][136];
+    const int col_c = lane & 15;
+    const int base = lane * 4;
+    const float w0 = norm_w[base + 0], w1 = norm_w[base + 1], w2 = norm_w[base + 2], w3 = norm_w[base + 3];
+    const float fq0 = freqs64[lane * 2 + 0], fq1 = freqs64[lane * 2 + 1];
+    const int p_idx0 = lane * 2 + 0, p_idx1 = lane * 2 + 1;
+    const int ax0 = (p_idx0 < 8) ? 0 : ((p_idx0 < 36) ? 1 : 2);
+    const int ax1 = (p_idx1 < 8) ? 0 : ((p_idx1 < 36) ? 1 : 2);
+    const int64_t h_off = bx * 128 + base;
+
+    #pragma unroll 1
+    for (int r = 0; r < 4; ++r) {
+        const int64_t m_base = m0 + r * 16;
+        if (m_base < M) {
+            #pragma unroll
+            for (int c = 0; c < 4; ++c) {
+                wmma_f32x8 cur = pick_acc(r, c);
+                int col_lds = wn * 64 + c * 16 + col_c;
+                #pragma unroll
+                for (int v = 0; v < 8; ++v)
+                    out_lds[wm][wmma_c_row(v)][col_lds] = f32_to_bf16(cur[v]);
+            }
+        }
+        __syncthreads();
+        if (m_base < M) {
+            #pragma unroll 1
+            for (int rr = 0; rr < 8; ++rr) {
+                int lr = wn * 8 + rr;
+                int64_t gm = m_base + lr;
+                if (gm < M) {
+                    uint2 u = *reinterpret_cast<const uint2 *>(&out_lds[wm][lr][base]);
+                    const uint16_t *ub = reinterpret_cast<const uint16_t *>(&u);
+                    float x0 = bf16_to_f32(ub[0]), x1 = bf16_to_f32(ub[1]);
+                    float x2 = bf16_to_f32(ub[2]), x3 = bf16_to_f32(ub[3]);
+                    float ss = warp_reduce_sum(x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
+                    float inv = rsqrtf(ss * (1.0f / 128.0f) + eps);
+                    x0 = x0 * inv * w0; x1 = x1 * inv * w1;
+                    x2 = x2 * inv * w2; x3 = x3 * inv * w3;
+                    float p0 = pos3[gm * 3 + ax0];
+                    float p1 = pos3[gm * 3 + ax1];
+                    float ang0 = p0 * fq0, c0 = cosf(ang0), s0 = sinf(ang0);
+                    float ang1 = p1 * fq1, c1 = cosf(ang1), s1 = sinf(ang1);
+                    uint16_t ob[4] = {
+                        f32_to_bf16(x0 * c0 - x1 * s0), f32_to_bf16(x0 * s0 + x1 * c0),
+                        f32_to_bf16(x2 * c1 - x3 * s1), f32_to_bf16(x2 * s1 + x3 * c1),
+                    };
+                    uint2 ov = *reinterpret_cast<const uint2 *>(ob);
+                    *reinterpret_cast<uint2 *>(out + gm * N + h_off) = ov;
+                    if (cache_out && gm < prefix_len) {
+                        *reinterpret_cast<uint2 *>(cache_out + gm * N + h_off) = ov;
+                    }
+                }
+            }
+        }
+        __syncthreads();
+    }
+}
+
+// Fused 4x4 FP16 WMMA + in-place gated residual: x[m,n] = bf16(x[m,n] + gate[m,n] * bf16(acc)).
+template <int SW_MODE, int SW_COLS, bool FullM>
+__global__ void __launch_bounds__(128, 2)
+k_qi_wmma_4x4_gated_res(const uint16_t *__restrict__ xp, const uint16_t *__restrict__ wb,
+                        uint16_t *__restrict__ x_inout, const float *__restrict__ gate_p,
+                        const float *__restrict__ gate_i,
+                        int64_t M, int64_t R_pad, int64_t N_full, int64_t n0_strip,
+                        int64_t Ns, int64_t K, int64_t prefix_len) {
+    int64_t bx = (int64_t)blockIdx.x, by = (int64_t)blockIdx.y;
+    if constexpr (SW_MODE == 2 && SW_COLS > 0) {
+        const int64_t gx = (int64_t)gridDim.x, gy = (int64_t)gridDim.y;
+        const int64_t pid = by * gx + bx, gs = gx * SW_COLS;
+        const int64_t gid = pid / gs, fr = gid * SW_COLS;
+        const int64_t rw = (gy - fr < SW_COLS) ? (gy - fr) : SW_COLS;
+        const int64_t rem = pid - gid * gs;
+        bx = rem / rw; by = fr + (rem - bx * rw);
+    }
+    const int wave = (int)(threadIdx.x >> 5), lane = (int)(threadIdx.x & 31);
+    const int wm = wave >> 1, wn = wave & 1;
+    const int64_t m0 = by * 128 + (int64_t)wm * 64;
+    const int64_t n_tile_w = bx * 8 + wn * 4;
+    const int64_t nw0 = n0_strip + n_tile_w * 16;
+    if (m0 >= M || nw0 >= N_full) return;
+
+    const int64_t ns_tiles = Ns >> 4, K16 = K >> 4;
+    wmma_f32x8 acc[4][4] = {};
+    const int live_r = FullM ? 4 : (int)(((R_pad - m0) >> 4) < 4 ? ((R_pad - m0) >> 4) : 4);
+#if defined(__gfx1151__)
+    wmma_f16_4x4_packed_kloop_3bank(
+        xp + (m0 + (lane & 15)) * 16, wb + (n_tile_w * 16 + (lane & 15)) * 16,
+        (uint64_t)R_pad * 32, (uint64_t)ns_tiles * 512, K16, acc, live_r);
+#else
+    (void)live_r; (void)ns_tiles; (void)K16;
+#endif
+
+    auto pick_acc = [&](int t) -> wmma_f32x8 {
+        switch (t) {
+            case 0: return acc[0][0]; case 1: return acc[1][0]; case 2: return acc[2][0]; case 3: return acc[3][0];
+            case 4: return acc[0][1]; case 5: return acc[1][1]; case 6: return acc[2][1]; case 7: return acc[3][1];
+            case 8: return acc[0][2]; case 9: return acc[1][2]; case 10: return acc[2][2]; case 11: return acc[3][2];
+            case 12: return acc[0][3]; case 13: return acc[1][3]; case 14: return acc[2][3]; default: return acc[3][3];
+        }
+    };
+
+    __shared__ __attribute__((aligned(16))) uint16_t out_lds[4][16][24];
+    const int col_c = lane & 15, out_r = lane >> 1, out_c = (lane & 1) * 8;
+    #pragma unroll 1
+    for (int t = 0; t < 16; ++t) {
+        const int c = t >> 2, r = t & 3;
+        const int64_t gn = nw0 + c * 16 + out_c;
+        if (nw0 + c * 16 >= N_full) break;
+        if (!FullM && m0 + r * 16 >= M) continue;
+        const wmma_f32x8 cur = pick_acc(t);
+        #pragma unroll
+        for (int v = 0; v < 8; ++v)
+            out_lds[wave][wmma_c_row(v)][col_c] = f32_to_bf16(cur[v]);
+        const int64_t gm = m0 + r * 16 + out_r;
+        if (gm < M && gn < N_full) {
+            const float *gp = (gm < prefix_len) ? gate_p : gate_i;
+            uint4 uy = *reinterpret_cast<const uint4 *>(&out_lds[wave][out_r][out_c]);
+            uint4 ux = *reinterpret_cast<const uint4 *>(x_inout + gm * N_full + gn);
+            float4 g0 = *reinterpret_cast<const float4 *>(gp + gn);
+            float4 g1 = *reinterpret_cast<const float4 *>(gp + gn + 4);
+            const uint16_t *yb = reinterpret_cast<const uint16_t *>(&uy);
+            const uint16_t *xb = reinterpret_cast<const uint16_t *>(&ux);
+            const float gv[8] = {g0.x, g0.y, g0.z, g0.w, g1.x, g1.y, g1.z, g1.w};
+            uint16_t ob[8];
+            #pragma unroll
+            for (int e = 0; e < 8; ++e) ob[e] = f32_to_bf16(bf16_to_f32(xb[e]) + gv[e] * bf16_to_f32(yb[e]));
+            *reinterpret_cast<uint4 *>(x_inout + gm * N_full + gn) = *reinterpret_cast<const uint4 *>(ob);
+        }
+    }
+}
+
+// Single-read LayerNorm(no affine)*(1+scale) + F16 x_packed [KB][R_pad][16] (D=4096).
+__global__ void __launch_bounds__(256)
+k_modnorm_pack_f16_d4096(const uint16_t *__restrict__ x,
+                         const float *__restrict__ scale_p, const float *__restrict__ scale_i,
+                         uint16_t *__restrict__ x_packed, int64_t M, int64_t R_pad,
+                         int64_t prefix_len, float eps) {
+    constexpr int D = 4096;
+    const int64_t r = blockIdx.x;
+    const int tid = (int)threadIdx.x, lane = tid & 31, wid = tid >> 5;
+    if (r >= M) {
+        uint4 *dst = reinterpret_cast<uint4 *>(x_packed + ((int64_t)tid * R_pad + r) * 16);
+        dst[0] = make_uint4(0, 0, 0, 0);
+        dst[1] = make_uint4(0, 0, 0, 0);
+        return;
+    }
+    const float *sc = (r < prefix_len) ? scale_p : scale_i;
+    const int base = tid * 16;
+    uint4 ux0 = *reinterpret_cast<const uint4 *>(x + r * D + base);
+    uint4 ux1 = *reinterpret_cast<const uint4 *>(x + r * D + base + 8);
+    const uint16_t *xa = reinterpret_cast<const uint16_t *>(&ux0);
+    const uint16_t *xb = reinterpret_cast<const uint16_t *>(&ux1);
+    float vals[16], sum = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) { vals[i] = bf16_to_f32(xa[i]); sum += vals[i]; }
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) { vals[8 + i] = bf16_to_f32(xb[i]); sum += vals[8 + i]; }
+
+    __shared__ float smem[8];
+    __shared__ float sm_mean;
+    sum = warp_reduce_sum(sum);
+    if (lane == 0) smem[wid] = sum;
+    __syncthreads();
+    if (wid == 0) {
+        float tot = (lane < 8) ? smem[lane] : 0.0f;
+        tot = warp_reduce_sum(tot);
+        if (lane == 0) sm_mean = tot / (float)D;
+    }
+    __syncthreads();
+    const float mean = sm_mean;
+
+    float ss = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 16; ++i) { float d = vals[i] - mean; vals[i] = d; ss += d * d; }
+    ss = warp_reduce_sum(ss);
+    if (lane == 0) smem[wid] = ss;
+    __syncthreads();
+    if (wid == 0) {
+        float tot = (lane < 8) ? smem[lane] : 0.0f;
+        tot = warp_reduce_sum(tot);
+        if (lane == 0) smem[0] = rsqrtf(tot / (float)D + eps);
+    }
+    __syncthreads();
+    const float inv = smem[0];
+
+    float4 sf0 = *reinterpret_cast<const float4 *>(sc + base);
+    float4 sf1 = *reinterpret_cast<const float4 *>(sc + base + 4);
+    float4 sf2 = *reinterpret_cast<const float4 *>(sc + base + 8);
+    float4 sf3 = *reinterpret_cast<const float4 *>(sc + base + 12);
+    float sv[16] = {sf0.x,sf0.y,sf0.z,sf0.w, sf1.x,sf1.y,sf1.z,sf1.w,
+                    sf2.x,sf2.y,sf2.z,sf2.w, sf3.x,sf3.y,sf3.z,sf3.w};
+    uint32_t pk[8];
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        uint16_t b0 = f32_to_bf16(vals[2 * i] * inv * (1.0f + sv[2 * i]));
+        uint16_t b1 = f32_to_bf16(vals[2 * i + 1] * inv * (1.0f + sv[2 * i + 1]));
+        uint32_t bp = (uint32_t)b0 | ((uint32_t)b1 << 16);
+        pk[i] = __builtin_bit_cast(uint32_t, __builtin_amdgcn_cvt_pkrtz(__uint_as_float(bp << 16),
+                                                                        __uint_as_float(bp & 0xffff0000u)));
+    }
+    uint4 *dst = reinterpret_cast<uint4 *>(x_packed + ((int64_t)tid * R_pad + r) * 16);
+    dst[0] = make_uint4(pk[0], pk[1], pk[2], pk[3]);
+    dst[1] = make_uint4(pk[4], pk[5], pk[6], pk[7]);
+}
+
+template <bool P16>
+__global__ void __launch_bounds__(256)
 k_qi_expand_gu_q8_g64(const uint8_t *__restrict__ g_codes, const uint16_t *__restrict__ g_scale,
                       const uint16_t *__restrict__ g_minv,
                       const uint8_t *__restrict__ u_codes, const uint16_t *__restrict__ u_scale,
@@ -1999,6 +2286,86 @@ void qi_gated_res_modnorm_pack_f16_d4096(uint16_t *x, const uint16_t *y,
     const int64_t R_pad = (M + 15) & ~int64_t(15);
     k_gated_res_modnorm_pack_f16_d4096<<<(unsigned)R_pad, 256, 0, stream>>>(
         x, y, gate_p, gate_i, scale_p, scale_i, x_packed, M, R_pad, prefix_len, eps);
+}
+
+void qi_modnorm_pack_f16_d4096(const uint16_t *x, const float *scale_p, const float *scale_i,
+                               uint16_t *x_packed, int64_t M, int64_t prefix_len,
+                               float eps, hipStream_t stream) {
+    const int64_t R_pad = (M + 15) & ~int64_t(15);
+    k_modnorm_pack_f16_d4096<<<(unsigned)R_pad, 256, 0, stream>>>(
+        x, scale_p, scale_i, x_packed, M, R_pad, prefix_len, eps);
+}
+
+__global__ void k_qi_init_rope_freqs_3axis(float *__restrict__ fq, float theta) {
+    int p = (int)threadIdx.x;
+    if (p >= 64) return;
+    int local = (p < 8) ? p : ((p < 36) ? (p - 8) : (p - 36));
+    int axis_d = (p < 8) ? 16 : 56;
+    fq[p] = 1.0f / powf(theta, (float)(2 * local) / (float)axis_d);
+}
+
+void qi_init_rope_freqs_3axis(float *freqs64, float theta, hipStream_t stream) {
+    k_qi_init_rope_freqs_3axis<<<1, 64, 0, stream>>>(freqs64, theta);
+}
+
+bool qi_linear_q8_norm_rope_3axis(const uint16_t *x_packed,
+                                  const uint8_t *w_q, const uint16_t *w_s, const uint16_t *w_m,
+                                  const float *norm_w, const float *pos3, const float *freqs64,
+                                  uint16_t *out, uint16_t *cache_out,
+                                  uint16_t *expand_ws, size_t expand_ws_bytes,
+                                  int64_t M, int64_t N, int64_t K, int64_t prefix_len,
+                                  float eps, bool panel16, hipStream_t stream) {
+    if (M < 512 || (N % 128) != 0 || (K % 64) != 0 || expand_ws_bytes < (size_t)N * (size_t)K * 2) return false;
+    const int64_t R_pad = (M + 15) & ~int64_t(15);
+    const int64_t rows = (N >> 4) * (K >> 5) * 16;
+    if (panel16)
+        k_qi_expand_single_q8_g64<true><<<(unsigned)((rows + 255) / 256), 256, 0, stream>>>(w_q, w_s, w_m, expand_ws, 0, N, N, K);
+    else
+        k_qi_expand_single_q8_g64<false><<<(unsigned)((rows + 255) / 256), 256, 0, stream>>>(w_q, w_s, w_m, expand_ws, 0, N, N, K);
+    dim3 g((unsigned)(N / 128), (unsigned)((M + 127) / 128));
+    if (M % 128 == 0)
+        k_qi_wmma_4x4_norm_rope_3axis<true><<<g, 128, 0, stream>>>(
+            x_packed, expand_ws, norm_w, pos3, freqs64, out, cache_out, M, R_pad, N, K, prefix_len, eps);
+    else
+        k_qi_wmma_4x4_norm_rope_3axis<false><<<g, 128, 0, stream>>>(
+            x_packed, expand_ws, norm_w, pos3, freqs64, out, cache_out, M, R_pad, N, K, prefix_len, eps);
+    return true;
+}
+
+bool qi_linear_q8_gated_residual(const uint16_t *x_packed,
+                                 const uint8_t *w_q, const uint16_t *w_s, const uint16_t *w_m,
+                                 uint16_t *x_inout, const float *gate_p, const float *gate_i,
+                                 uint16_t *expand_ws, size_t expand_ws_bytes,
+                                 int64_t M, int64_t N, int64_t K, int64_t prefix_len,
+                                 bool panel16, hipStream_t stream) {
+    if (M < 512 || (N % 128) != 0 || (K % 64) != 0 || expand_ws_bytes < (size_t)(128 * K) * 2) return false;
+    int64_t max_ns = (int64_t)(expand_ws_bytes / ((size_t)K * 2)) & ~int64_t(127);
+    if (max_ns < 128) return false;
+    const int64_t n_strips = (N + max_ns - 1) / max_ns;
+    int64_t strip_n = (((N + n_strips - 1) / n_strips) + 127) & ~int64_t(127);
+    if (strip_n > max_ns) strip_n = max_ns;
+    const int64_t m_blks = (M + 127) / 128;
+    if ((strip_n / 128) * m_blks < 120) return false;
+    const int64_t R_pad = (M + 15) & ~int64_t(15);
+    const bool full_m = (M % 128 == 0);
+    const bool use_sw2 = (N <= 4096 && K >= 8192);
+    for (int64_t n0 = 0; n0 < N; n0 += strip_n) {
+        const int64_t cur = (n0 + strip_n <= N) ? strip_n : (N - n0);
+        const int64_t rows = (cur >> 4) * (K >> 5) * 16;
+        if (panel16)
+            k_qi_expand_single_q8_g64<true><<<(unsigned)((rows + 255) / 256), 256, 0, stream>>>(w_q, w_s, w_m, expand_ws, n0, cur, N, K);
+        else
+            k_qi_expand_single_q8_g64<false><<<(unsigned)((rows + 255) / 256), 256, 0, stream>>>(w_q, w_s, w_m, expand_ws, n0, cur, N, K);
+        dim3 g((unsigned)(cur / 128), (unsigned)m_blks);
+        if (full_m) {
+            if (use_sw2) k_qi_wmma_4x4_gated_res<2, 16, true><<<g, 128, 0, stream>>>(x_packed, expand_ws, x_inout, gate_p, gate_i, M, R_pad, N, n0, cur, K, prefix_len);
+            else         k_qi_wmma_4x4_gated_res<0,  0, true><<<g, 128, 0, stream>>>(x_packed, expand_ws, x_inout, gate_p, gate_i, M, R_pad, N, n0, cur, K, prefix_len);
+        } else {
+            if (use_sw2) k_qi_wmma_4x4_gated_res<2, 16, false><<<g, 128, 0, stream>>>(x_packed, expand_ws, x_inout, gate_p, gate_i, M, R_pad, N, n0, cur, K, prefix_len);
+            else         k_qi_wmma_4x4_gated_res<0,  0, false><<<g, 128, 0, stream>>>(x_packed, expand_ws, x_inout, gate_p, gate_i, M, R_pad, N, n0, cur, K, prefix_len);
+        }
+    }
+    return true;
 }
 
 void qi_gelu_tanh_bf16(const uint16_t *x, uint16_t *out, int64_t n, hipStream_t stream) {

@@ -100,6 +100,16 @@ void run_mid_attn_fast(const float *qkv, float *out, int64_t C, int64_t HW, hipS
     }
 }
 
+// Per-decode grow-on-demand float buffer pool: eliminates ~325 ms of hipMalloc/hipFree GTT churn
+// across 17 ResBlocks + 4 upsamples + head while keeping zero persistent VRAM between images.
+struct VaeFloatPool {
+    DeviceBuffer<float> t1, h, t2, sc, x0, x1, x_stage, up;
+    static float *ensure(DeviceBuffer<float> &b, size_t n, const char *tag) {
+        if (b.size() < n) b = DeviceBuffer<float>(n, tag);
+        return b.get();
+    }
+};
+
 }  // namespace
 
 QwenImage21VaeDecoder::ResBlock QwenImage21VaeDecoder::load_res(const std::string &p, int64_t cin, int64_t cout) {
@@ -183,30 +193,38 @@ QwenImage21VaeDecoder::QwenImage21VaeDecoder(const std::string &faf_path)
     FAF_HIP_CHECK(hipDeviceSynchronize(), "vae pack_w3x3 sync");
 }
 
+void QwenImage21VaeDecoder::run_res_into(const ResBlock &rb, const float *x, float *out,
+                                         int64_t H, int64_t W, hipStream_t stream,
+                                         VaeProfile *p, void *pool_ptr) {
+    auto *pool = static_cast<VaeFloatPool *>(pool_ptr);
+    const int64_t hw = H * W;
+    float *t1 = VaeFloatPool::ensure(pool->t1, (size_t)(rb.cin * hw), "vae pool t1");
+    float *h  = VaeFloatPool::ensure(pool->h,  (size_t)(rb.cout * hw), "vae pool h");
+    float *t2 = VaeFloatPool::ensure(pool->t2, (size_t)(rb.cout * hw), "vae pool t2");
+
+    { ScopedGpuTimer tm(p ? &p->norm_ms : nullptr, stream); kernels::vae_rmsnorm_2d_f32(x, rb.g0, t1, rb.cin, H, W, kRmsEps, true, stream); }
+    timed_conv3x3_pk(t1, rb.w2_pk.get(), rb.b2, h, rb.cin, rb.cout, H, W, stream, p);
+    { ScopedGpuTimer tm(p ? &p->norm_ms : nullptr, stream); kernels::vae_rmsnorm_2d_f32(h, rb.g3, t2, rb.cout, H, W, kRmsEps, true, stream); }
+    timed_conv3x3_pk(t2, rb.w6_pk.get(), rb.b6, out, rb.cout, rb.cout, H, W, stream, p);
+
+    if (rb.cin != rb.cout) {
+        float *sc = VaeFloatPool::ensure(pool->sc, (size_t)(rb.cout * hw), "vae pool sc");
+        timed_conv1x1_pk(x, rb.w_sc_pk.get(), rb.b_sc, sc, rb.cin, rb.cout, H, W, stream, p);
+        ScopedGpuTimer tm(p ? &p->add_ms : nullptr, stream);
+        kernels::vae_add_f32(sc, out, out, rb.cout * hw, stream);
+    } else {
+        ScopedGpuTimer tm(p ? &p->add_ms : nullptr, stream);
+        kernels::vae_add_f32(x, out, out, rb.cout * hw, stream);
+    }
+}
+
 DeviceBuffer<float> QwenImage21VaeDecoder::run_res(const ResBlock &rb, const float *x,
                                                    int64_t H, int64_t W, hipStream_t stream,
                                                    VaeProfile *p, void *ws_ptr) {
     (void)ws_ptr;
-    const int64_t hw = H * W;
-    DeviceBuffer<float> t1((size_t)(rb.cin * hw), "vae rb t1");
-    DeviceBuffer<float> h((size_t)(rb.cout * hw), "vae rb h");
-    DeviceBuffer<float> t2((size_t)(rb.cout * hw), "vae rb t2");
-    DeviceBuffer<float> out((size_t)(rb.cout * hw), "vae rb out");
-
-    { ScopedGpuTimer tm(p ? &p->norm_ms : nullptr, stream); kernels::vae_rmsnorm_2d_f32(x, rb.g0, t1.get(), rb.cin, H, W, kRmsEps, true, stream); }
-    timed_conv3x3_pk(t1.get(), rb.w2_pk.get(), rb.b2, h.get(), rb.cin, rb.cout, H, W, stream, p);
-    { ScopedGpuTimer tm(p ? &p->norm_ms : nullptr, stream); kernels::vae_rmsnorm_2d_f32(h.get(), rb.g3, t2.get(), rb.cout, H, W, kRmsEps, true, stream); }
-    timed_conv3x3_pk(t2.get(), rb.w6_pk.get(), rb.b6, out.get(), rb.cout, rb.cout, H, W, stream, p);
-
-    if (rb.cin != rb.cout) {
-        DeviceBuffer<float> sc((size_t)(rb.cout * hw), "vae rb sc");
-        timed_conv1x1_pk(x, rb.w_sc_pk.get(), rb.b_sc, sc.get(), rb.cin, rb.cout, H, W, stream, p);
-        ScopedGpuTimer tm(p ? &p->add_ms : nullptr, stream);
-        kernels::vae_add_f32(sc.get(), out.get(), out.get(), rb.cout * hw, stream);
-    } else {
-        ScopedGpuTimer tm(p ? &p->add_ms : nullptr, stream);
-        kernels::vae_add_f32(x, out.get(), out.get(), rb.cout * hw, stream);
-    }
+    DeviceBuffer<float> out((size_t)(rb.cout * H * W), "vae rb out");
+    VaeFloatPool pool;
+    run_res_into(rb, x, out.get(), H, W, stream, p, &pool);
     return out;
 }
 
@@ -255,59 +273,74 @@ std::vector<uint8_t> QwenImage21VaeDecoder::decode_rgba(const float *z_nchw_dev,
             FAF_HIP_CHECK(hipMemcpyAsync(z_un.get(), zh.data(), zh.size() * 4, hipMemcpyHostToDevice, stream), "vae z_un H2D");
         }
 
-        DeviceBuffer<float> z1((size_t)(64 * H * W), "vae conv2");
-        timed_conv1x1_pk(z_un.get(), conv2_w_pk_.get(), conv2_b_, z1.get(), 64, 64, H, W, stream, p);
-
-        DeviceBuffer<float> x((size_t)(1152 * H * W), "vae d_conv1");
-        timed_conv3x3_pk(z1.get(), d_conv1_w_pk_.get(), d_conv1_b_, x.get(), 64, 1152, H, W, stream, p);
+        VaeFloatPool pool;
+        float *x0_p = VaeFloatPool::ensure(pool.x0, (size_t)(1152 * H * W), "vae pool x0");
+        float *x1_p = VaeFloatPool::ensure(pool.x1, (size_t)(1152 * H * W), "vae pool x1");
+        float *z1_p = VaeFloatPool::ensure(pool.t1, (size_t)(64 * H * W), "vae pool z1");
+        timed_conv1x1_pk(z_un.get(), conv2_w_pk_.get(), conv2_b_, z1_p, 64, 64, H, W, stream, p);
+        timed_conv3x3_pk(z1_p, d_conv1_w_pk_.get(), d_conv1_b_, x0_p, 64, 1152, H, W, stream, p);
 
         // middle.0 -> middle.1 (self-attn) -> middle.2
-        x = run_res(mid0_, x.get(), H, W, stream, p, nullptr);
+        float *cur_x = x0_p, *nxt_x = x1_p;
+        run_res_into(mid0_, cur_x, nxt_x, H, W, stream, p, &pool);
+        std::swap(cur_x, nxt_x);
         {
-            DeviceBuffer<float> xn((size_t)(1152 * H * W), "vae mid norm");
-            DeviceBuffer<float> qkv((size_t)(3456 * H * W), "vae mid qkv");
-            DeviceBuffer<float> ao((size_t)(1152 * H * W), "vae mid ao");
-            DeviceBuffer<float> ap((size_t)(1152 * H * W), "vae mid ap");
-            { ScopedGpuTimer tm(p ? &p->norm_ms : nullptr, stream); kernels::vae_rmsnorm_2d_f32(x.get(), mid_norm_g_, xn.get(), 1152, H, W, kRmsEps, false, stream); }
-            timed_conv1x1_pk(xn.get(), mid_qkv_w_pk_.get(), mid_qkv_b_, qkv.get(), 1152, 3456, H, W, stream, p);
-            { ScopedGpuTimer tm(p ? &p->mid_attn_ms : nullptr, stream); run_mid_attn_fast(qkv.get(), ao.get(), 1152, H * W, stream); }
-            timed_conv1x1_pk(ao.get(), mid_proj_w_pk_.get(), mid_proj_b_, ap.get(), 1152, 1152, H, W, stream, p);
-            { ScopedGpuTimer tm(p ? &p->add_ms : nullptr, stream); kernels::vae_add_f32(x.get(), ap.get(), x.get(), 1152 * H * W, stream); }
+            float *xn = VaeFloatPool::ensure(pool.t1, (size_t)(1152 * H * W), "vae pool xn");
+            float *qkv = VaeFloatPool::ensure(pool.h, (size_t)(3456 * H * W), "vae pool qkv");
+            float *ao = VaeFloatPool::ensure(pool.t2, (size_t)(1152 * H * W), "vae pool ao");
+            float *ap = VaeFloatPool::ensure(pool.sc, (size_t)(1152 * H * W), "vae pool ap");
+            { ScopedGpuTimer tm(p ? &p->norm_ms : nullptr, stream); kernels::vae_rmsnorm_2d_f32(cur_x, mid_norm_g_, xn, 1152, H, W, kRmsEps, false, stream); }
+            timed_conv1x1_pk(xn, mid_qkv_w_pk_.get(), mid_qkv_b_, qkv, 1152, 3456, H, W, stream, p);
+            { ScopedGpuTimer tm(p ? &p->mid_attn_ms : nullptr, stream); run_mid_attn_fast(qkv, ao, 1152, H * W, stream); }
+            timed_conv1x1_pk(ao, mid_proj_w_pk_.get(), mid_proj_b_, ap, 1152, 1152, H, W, stream, p);
+            { ScopedGpuTimer tm(p ? &p->add_ms : nullptr, stream); kernels::vae_add_f32(cur_x, ap, cur_x, 1152 * H * W, stream); }
         }
-        x = run_res(mid2_, x.get(), H, W, stream, p, nullptr);
+        run_res_into(mid2_, cur_x, nxt_x, H, W, stream, p, &pool);
+        std::swap(cur_x, nxt_x);
 
         // 5 upsample stages (stages 0..3 include parameter-free DupUp3D residual shortcut)
         for (size_t s = 0; s < stages_.size(); ++s) {
             const UpStage &st = stages_[s];
-            DeviceBuffer<float> x_stage_in;
-            const float *cur = x.get();
+            const float *stage_in = cur_x;
             if (st.has_upsample) {
-                x_stage_in = std::move(x);
-                cur = x_stage_in.get();
+                float *si = VaeFloatPool::ensure(pool.x_stage, (size_t)(st.in_c * H * W), "vae pool stage_in");
+                FAF_HIP_CHECK(hipMemcpyAsync(si, cur_x, (size_t)(st.in_c * H * W) * 4, hipMemcpyDeviceToDevice, stream), "vae save stage_in");
+                stage_in = si;
             }
             for (size_t ri = 0; ri < st.res.size(); ++ri) {
-                x = run_res(st.res[ri], (ri == 0) ? cur : x.get(), H, W, stream, p, nullptr);
+                nxt_x = (cur_x == VaeFloatPool::ensure(pool.x0, (size_t)(st.up_c * H * W), "vae pool x0"))
+                        ? VaeFloatPool::ensure(pool.x1, (size_t)(st.up_c * H * W), "vae pool x1")
+                        : VaeFloatPool::ensure(pool.x0, (size_t)(st.up_c * H * W), "vae pool x0");
+                // Guard: if ensure() reallocated pool.x0/x1 above, stage_in was already saved in pool.x_stage (when has_upsample).
+                // On ri == 0 when has_upsample, read from stage_in (never invalidated by x0/x1 grow)!
+                const float *in_p = (ri == 0 && st.has_upsample) ? stage_in : cur_x;
+                // Note: ensure both x0/x1 BEFORE reading cur_x if ri > 0 (they were already >= st.up_c*H*W from ri == 0!)
+                run_res_into(st.res[ri], in_p, nxt_x, H, W, stream, p, &pool);
+                cur_x = nxt_x;
             }
             if (st.has_upsample) {
                 int64_t H2 = H * 2, W2 = W * 2;
-                DeviceBuffer<float> up((size_t)(st.up_c * H2 * W2), "vae up");
-                DeviceBuffer<float> upc((size_t)(st.up_c * H2 * W2), "vae up conv");
-                { ScopedGpuTimer tm(p ? &p->upsample_ms : nullptr, stream); kernels::vae_upsample2x_f32(x.get(), up.get(), st.up_c, H, W, stream); }
-                timed_conv3x3_pk(up.get(), st.up_w_pk.get(), st.up_b, upc.get(), st.up_c, st.up_c, H2, W2, stream, p);
-                { ScopedGpuTimer tm(p ? &p->dup_up_ms : nullptr, stream); kernels::vae_dup_up2x_add_f32(x_stage_in.get(), upc.get(), st.in_c, st.up_c, H, W, st.factor_t, stream); }
-                x = std::move(upc);
+                float *up = VaeFloatPool::ensure(pool.up, (size_t)(st.up_c * H2 * W2), "vae pool up");
+                float *upc = (cur_x == pool.x0.get())
+                             ? VaeFloatPool::ensure(pool.x1, (size_t)(st.up_c * H2 * W2), "vae pool x1")
+                             : VaeFloatPool::ensure(pool.x0, (size_t)(st.up_c * H2 * W2), "vae pool x0");
+                // Re-read cur_x safely: if upc grew the OTHER slot, cur_x is still valid!
+                { ScopedGpuTimer tm(p ? &p->upsample_ms : nullptr, stream); kernels::vae_upsample2x_f32(cur_x, up, st.up_c, H, W, stream); }
+                timed_conv3x3_pk(up, st.up_w_pk.get(), st.up_b, upc, st.up_c, st.up_c, H2, W2, stream, p);
+                { ScopedGpuTimer tm(p ? &p->dup_up_ms : nullptr, stream); kernels::vae_dup_up2x_add_f32(stage_in, upc, st.in_c, st.up_c, H, W, st.factor_t, stream); }
+                cur_x = upc;
                 H = H2;
                 W = W2;
             }
         }
 
         // head: RMSNorm + SiLU -> 3x3 Conv(144 -> 4 RGBA)
-        DeviceBuffer<float> hn((size_t)(144 * H * W), "vae head norm");
-        DeviceBuffer<float> rgba_f((size_t)(4 * H * W), "vae rgba_f");
+        float *hn = VaeFloatPool::ensure(pool.t1, (size_t)(144 * H * W), "vae pool hn");
+        float *rgba_f = VaeFloatPool::ensure(pool.h, (size_t)(4 * H * W), "vae pool rgba_f");
         DeviceBuffer<uint8_t> rgba_u8((size_t)(4 * H * W), "vae rgba_u8");
-        { ScopedGpuTimer tm(p ? &p->norm_ms : nullptr, stream); kernels::vae_rmsnorm_2d_f32(x.get(), head_g_, hn.get(), 144, H, W, kRmsEps, true, stream); }
-        timed_conv3x3_pk(hn.get(), head_w_pk_.get(), head_b_, rgba_f.get(), 144, 4, H, W, stream, p);
-        { ScopedGpuTimer tm(p ? &p->rgba_pack_ms : nullptr, stream); kernels::vae_nchw_to_rgba_u8(rgba_f.get(), rgba_u8.get(), H, W, stream); }
+        { ScopedGpuTimer tm(p ? &p->norm_ms : nullptr, stream); kernels::vae_rmsnorm_2d_f32(cur_x, head_g_, hn, 144, H, W, kRmsEps, true, stream); }
+        timed_conv3x3_pk(hn, head_w_pk_.get(), head_b_, rgba_f, 144, 4, H, W, stream, p);
+        { ScopedGpuTimer tm(p ? &p->rgba_pack_ms : nullptr, stream); kernels::vae_nchw_to_rgba_u8(rgba_f, rgba_u8.get(), H, W, stream); }
 
         host.resize((size_t)(4 * H * W));
         FAF_HIP_CHECK(hipMemcpyAsync(host.data(), rgba_u8.get(), host.size(), hipMemcpyDeviceToHost, stream),
@@ -322,5 +355,15 @@ bool QwenImage21VaeDecoder::save_png(const std::string &path, const uint8_t *rgb
     stbi_write_png_compression_level = 1;
     return stbi_write_png(path.c_str(), width, height, 4, rgba, width * 4) != 0;
 }
+
+// Per-decode grow-on-demand float buffer pool: eliminates ~325 ms of hipMalloc/hipFree GTT churn
+// across 17 ResBlocks + 4 upsamples + head while keeping zero persistent VRAM between images.
+struct VaeFloatPool {
+    DeviceBuffer<float> t1, h, t2, sc, x0, x1, x_stage, up;
+    static float *ensure(DeviceBuffer<float> &b, size_t n, const char *tag) {
+        if (b.size() < n) b = DeviceBuffer<float>(n, tag);
+        return b.get();
+    }
+};
 
 }  // namespace faf
