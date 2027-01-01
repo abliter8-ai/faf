@@ -19,8 +19,10 @@ namespace {
 
 constexpr size_t kExpandWsBytes = 32ull << 20;      // 32 MiB backing buffer (1 strip for 4096x4096)
 constexpr size_t kExpandWsQkvO = 32ull << 20;       // 1 strip (47.5 TF/s vs 42.9 TF/s at 24 MiB)
-constexpr size_t kExpandWsGateUp = 15ull << 20;     // 13x960 (51.23 TF/s vs 50.07 TF/s at 24 MiB)
-constexpr size_t kExpandWsDown = 16ull << 20;       // 7x640, exact 160 CTAs = 2.0 waves on 40 CUs (48.22 vs 41.66 TF/s)
+constexpr size_t kExpandWsGateUp = 15ull << 20;     // 13x960 for M=4096 (51.19 TF/s)
+constexpr size_t kExpandWsGateUpTail = 24ull << 20; // 8x1536 for M%128!=0 step 0 (50.28 vs 44.77 TF/s, -65 ms)
+constexpr size_t kExpandWsDown = 16ull << 20;       // 7x640, exact 160 CTAs for M=4096 (45.33 TF/s)
+constexpr size_t kExpandWsDownTail = 12ull << 20;   // 8x512 for M%128!=0 step 0 (43.17 vs 33.34 TF/s, -91 ms)
 
 void linear_bf16_wmma(const uint16_t *x, const uint16_t *w, uint16_t *y,
                       int64_t M, int64_t N, int64_t K, hipStream_t stream) {
@@ -372,6 +374,8 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
             }
             bool fused_gu = false;
             const uint16_t *down_packed = x_packed_ffn_.get();
+            const size_t ws_gu = (M % 128 == 0) ? kExpandWsGateUp : kExpandWsGateUpTail;
+            const size_t ws_dn = (M % 128 == 0) ? kExpandWsDown : kExpandWsDownTail;
             if (M >= 512 && b.gate_layer.bits == 8 && b.proj.bits == 8 &&
                 b.gate_layer.q8.G == 64 && b.proj.q8.G == 64 &&
                 b.gate_layer.q8.layout == b.proj.q8.layout) {
@@ -380,7 +384,7 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
                     x_packed_.get(),
                     b.gate_layer.q8.q, b.gate_layer.q8.scale, b.gate_layer.q8.minv,
                     b.proj.q8.q, b.proj.q8.scale, b.proj.q8.minv,
-                    x_packed_ffn_.get(), expand_ws_.get(), kExpandWsGateUp,
+                    x_packed_ffn_.get(), expand_ws_.get(), ws_gu,
                     M, kInter, kD, b.gate_layer.q8.layout == WeightLayout::Panel16, stream);
             }
             if (!fused_gu) {
@@ -397,12 +401,12 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
                 ScopedGpuTimer td(profile ? &profile->ffn_down_ms : nullptr, stream);
                 d_res_fused = kernels::qi_linear_q8_gated_residual(
                     down_packed, b.out.q8.q, b.out.q8.scale, b.out.q8.minv,
-                    x_.get(), g2p_.get(), g2i_.get(), expand_ws_.get(), kExpandWsDown,
+                    x_.get(), g2p_.get(), g2i_.get(), expand_ws_.get(), ws_dn,
                     M, kD, kInter, pref_rows, b.out.q8.layout == WeightLayout::Panel16, stream);
             }
             if (!d_res_fused) {
                 ScopedGpuTimer td(profile ? &profile->ffn_down_ms : nullptr, stream);
-                linear_q8_prepacked(down_packed, act_.get(), b.out, mlp_out_.get(), M, expand_ws_.get(), stream, kExpandWsDown);
+                linear_q8_prepacked(down_packed, act_.get(), b.out, mlp_out_.get(), M, expand_ws_.get(), stream, ws_dn);
             }
         }
         if (d_res_fused) {

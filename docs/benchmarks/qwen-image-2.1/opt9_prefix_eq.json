@@ -1,0 +1,51 @@
+[
+  {
+    "tag": "p33",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true
+    }
+  },
+  {
+    "tag": "p47",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true
+    }
+  },
+  {
+    "tag": "p48",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true
+    }
+  },
+  {
+    "tag": "p49",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true
+    }
+  },
+  {
+    "tag": "p63",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true
+    }
+  },
+  {
+    "tag": "p64",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true
+    }
+  },
+  {
+    "tag": "p65",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true
+    }
+  }
+]
