@@ -25,6 +25,14 @@ void qi_modulated_rmsnorm_bf16(const uint16_t *x, const float *scale_p, const fl
 void qi_gated_residual_bf16(uint16_t *x, const uint16_t *y, const float *gate_p, const float *gate_i,
                             int64_t N, int64_t prefix_len, int64_t D, hipStream_t stream);
 
+// Fused gated residual (in-place x) + LayerNorm(no affine)*(1+scale) + F16 x_packed [KB][R_pad][16] (D=4096).
+// Preserves exact BF16 rounding between residual and LayerNorm; zeroes [M, R_pad) tail rows.
+void qi_gated_res_modnorm_pack_f16_d4096(uint16_t *x, const uint16_t *y,
+                                         const float *gate_p, const float *gate_i,
+                                         const float *scale_p, const float *scale_i,
+                                         uint16_t *x_packed, int64_t M, int64_t prefix_len,
+                                         float eps, hipStream_t stream);
+
 // GELU (tanh approximation) in-place or out-of-place on BF16.
 void qi_gelu_tanh_bf16(const uint16_t *x, uint16_t *out, int64_t n, hipStream_t stream);
 
@@ -146,6 +154,11 @@ void vae_scatter_sum_bias_f32(const float *y_hi, const float *y_lo, const float 
 // Weight layout: [Cout/16][Cin/16][9][16_co][16_ci] BF16 (requires Cin % 16 == 0).
 void vae_pack_conv3x3_w_bf16(const uint16_t *w_src, uint16_t *w_pk, int64_t Cin, int64_t Cout, hipStream_t stream);
 void vae_conv3x3_direct_pk_bf16x2_f32(const float *x, const uint16_t *w_pk, const float *bias, float *out,
+                                      int64_t Cin, int64_t Cout, int64_t H, int64_t W, hipStream_t stream);
+// Load-time GPU packer + direct zero-im2col bf16x2 1x1 WMMA convolution (13.1x faster on 6 VAE 1x1 convs).
+// Weight layout: [Cout/16][Cin/16][16_co][16_ci] BF16 (requires Cin % 16 == 0).
+void vae_pack_conv1x1_w_bf16(const uint16_t *w_src, uint16_t *w_pk, int64_t Cin, int64_t Cout, hipStream_t stream);
+void vae_conv1x1_direct_pk_bf16x2_f32(const float *x, const uint16_t *w_pk, const float *bias, float *out,
                                       int64_t Cin, int64_t Cout, int64_t H, int64_t W, hipStream_t stream);
 
 // Fast exact bf16x2 helpers for VAE middle self-attention via linear_bf16w_wmma.

@@ -240,16 +240,17 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
     const int64_t pref_rows = use_prefix_cache ? 0 : P;
 
     // 32 single-stream transformer blocks
+    bool prepacked_qkv = false;
     for (int64_t i = 0; i < kLayers; ++i) {
         const Block &b = blocks_[(size_t)i];
-        {
+        if (!prepacked_qkv) {
             ScopedGpuTimer tm(profile ? &profile->norm_ms : nullptr, stream);
             kernels::qi_modulated_rmsnorm_bf16(x_.get(), s1p_.get(), s1i_.get(), xn_.get(),
                                                M, pref_rows, kD, kRmsEps, stream);
         }
         {
             ScopedGpuTimer tm(profile ? &profile->attn_proj_ms : nullptr, stream);
-            if (M >= 64) {
+            if (!prepacked_qkv && M >= 64) {
                 ScopedGpuTimer tp(profile ? &profile->qkv_pack_ms : nullptr, stream);
                 kernels::linear_pack_x_f16(xn_.get(), x_packed_.get(), M, kD, Act::BF16, stream);
             }
@@ -288,18 +289,28 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
             }
             { ScopedGpuTimer to(profile ? &profile->o_proj_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), attn_out_.get(), b.to_out, proj_out_.get(), M, expand_ws_.get(), stream); }
         }
-        {
+        bool prepacked_ffn = false;
+        if (M >= 64 && kD == 4096) {
             ScopedGpuTimer tm(profile ? &profile->residual_ms : nullptr, stream);
-            kernels::qi_gated_residual_bf16(x_.get(), proj_out_.get(), g1p_.get(), g1i_.get(), M, pref_rows, kD, stream);
-        }
-        {
-            ScopedGpuTimer tm(profile ? &profile->norm_ms : nullptr, stream);
-            kernels::qi_modulated_rmsnorm_bf16(x_.get(), s2p_.get(), s2i_.get(), xn_.get(),
-                                               M, pref_rows, kD, kRmsEps, stream);
+            kernels::qi_gated_res_modnorm_pack_f16_d4096(x_.get(), proj_out_.get(),
+                                                         g1p_.get(), g1i_.get(),
+                                                         s2p_.get(), s2i_.get(),
+                                                         x_packed_.get(), M, pref_rows, kRmsEps, stream);
+            prepacked_ffn = true;
+        } else {
+            {
+                ScopedGpuTimer tm(profile ? &profile->residual_ms : nullptr, stream);
+                kernels::qi_gated_residual_bf16(x_.get(), proj_out_.get(), g1p_.get(), g1i_.get(), M, pref_rows, kD, stream);
+            }
+            {
+                ScopedGpuTimer tm(profile ? &profile->norm_ms : nullptr, stream);
+                kernels::qi_modulated_rmsnorm_bf16(x_.get(), s2p_.get(), s2i_.get(), xn_.get(),
+                                                   M, pref_rows, kD, kRmsEps, stream);
+            }
         }
         {
             ScopedGpuTimer tm(profile ? &profile->ffn_ms : nullptr, stream);
-            if (M >= 64) {
+            if (!prepacked_ffn && M >= 64) {
                 ScopedGpuTimer tp(profile ? &profile->ffn_pack_in_ms : nullptr, stream);
                 kernels::linear_pack_x_f16(xn_.get(), x_packed_.get(), M, kD, Act::BF16, stream);
             }
@@ -328,9 +339,17 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
             }
             { ScopedGpuTimer td(profile ? &profile->ffn_down_ms : nullptr, stream); linear_q8_prepacked(down_packed, act_.get(), b.out, mlp_out_.get(), M, expand_ws_.get(), stream); }
         }
-        {
+        if (M >= 64 && kD == 4096 && i + 1 < kLayers) {
+            ScopedGpuTimer tm(profile ? &profile->residual_ms : nullptr, stream);
+            kernels::qi_gated_res_modnorm_pack_f16_d4096(x_.get(), mlp_out_.get(),
+                                                         g2p_.get(), g2i_.get(),
+                                                         s1p_.get(), s1i_.get(),
+                                                         x_packed_.get(), M, pref_rows, kRmsEps, stream);
+            prepacked_qkv = true;
+        } else {
             ScopedGpuTimer tm(profile ? &profile->residual_ms : nullptr, stream);
             kernels::qi_gated_residual_bf16(x_.get(), mlp_out_.get(), g2p_.get(), g2i_.get(), M, pref_rows, kD, stream);
+            prepacked_qkv = false;
         }
         if (i == 0 && block0_out_host) {
             block0_out_host->resize((size_t)(M * kD));

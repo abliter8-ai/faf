@@ -1,0 +1,65 @@
+[
+  {
+    "tag": "p33",
+    "P": "?",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    }
+  },
+  {
+    "tag": "p47",
+    "P": "?",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    }
+  },
+  {
+    "tag": "p48",
+    "P": "?",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    }
+  },
+  {
+    "tag": "p49",
+    "P": "?",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    }
+  },
+  {
+    "tag": "p63",
+    "P": "?",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    }
+  },
+  {
+    "tag": "p64",
+    "P": "?",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    }
+  },
+  {
+    "tag": "p65",
+    "P": "?",
+    "eq": {
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    }
+  }
+]

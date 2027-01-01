@@ -1,0 +1,289 @@
+[
+  {
+    "id": "vis_photo_irish",
+    "eq_cond": true,
+    "lat_max_abs_vs_6d": 0.326295,
+    "lat_rel_l2_vs_6d": 0.011603,
+    "lat_cos_vs_6d": 0.9999327,
+    "rgb_mae_vs_6d": 0.5061,
+    "a_mae_vs_6d": 0.00555,
+    "profile_summary": {
+      "cond_cache_ms": 31.7784,
+      "dit": {
+        "total_ms": 15771.5,
+        "step0_ms": 1939.86,
+        "cached_steps_ms": 13831.5,
+        "embed_pack_ms": 29.6739,
+        "norm_ms": 3.1555,
+        "attn_proj_ms": 3716.79,
+        "rope_ms": 184.326,
+        "attn_ms": 3958.55,
+        "ffn_ms": 7521.31,
+        "residual_ms": 321.686,
+        "final_proj_ms": 9.27489,
+        "euler_ms": 0.099727
+      },
+      "vae": {
+        "total_ms": 1550.02,
+        "denorm_ms": 0.231812,
+        "conv1x1_ms": 36.4284,
+        "conv1x1_calls": 6,
+        "conv3x3_ms": 889.319,
+        "conv3x3_calls": 40,
+        "norm_ms": 127.872,
+        "mid_attn_ms": 22.2453,
+        "upsample_ms": 15.5619,
+        "dup_up_ms": 23.8024,
+        "add_ms": 46.6855,
+        "rgba_pack_ms": 0.089365
+      },
+      "png_save_ms": 99.3467
+    }
+  },
+  {
+    "id": "vis_anatomy_hands",
+    "eq_cond": true,
+    "lat_max_abs_vs_6d": 1.603402,
+    "lat_rel_l2_vs_6d": 0.056099,
+    "lat_cos_vs_6d": 0.99842538,
+    "rgb_mae_vs_6d": 2.0185,
+    "a_mae_vs_6d": 0.01468,
+    "profile_summary": {
+      "cond_cache_ms": 31.8703,
+      "dit": {
+        "total_ms": 15736.8,
+        "step0_ms": 1943.57,
+        "cached_steps_ms": 13793.2,
+        "embed_pack_ms": 34.9006,
+        "norm_ms": 3.1759,
+        "attn_proj_ms": 3707.72,
+        "rope_ms": 183.478,
+        "attn_ms": 3947.42,
+        "ffn_ms": 7503.14,
+        "residual_ms": 320.864,
+        "final_proj_ms": 9.26645,
+        "euler_ms": 0.106407
+      },
+      "vae": {
+        "total_ms": 1555.31,
+        "denorm_ms": 0.20109,
+        "conv1x1_ms": 36.3599,
+        "conv1x1_calls": 6,
+        "conv3x3_ms": 889.373,
+        "conv3x3_calls": 40,
+        "norm_ms": 127.367,
+        "mid_attn_ms": 21.9572,
+        "upsample_ms": 15.5862,
+        "dup_up_ms": 23.7815,
+        "add_ms": 46.6679,
+        "rgba_pack_ms": 0.088645
+      },
+      "png_save_ms": 106.133
+    }
+  },
+  {
+    "id": "vis_typography_harbor",
+    "eq_cond": true,
+    "lat_max_abs_vs_6d": 1.332215,
+    "lat_rel_l2_vs_6d": 0.033069,
+    "lat_cos_vs_6d": 0.99945351,
+    "rgb_mae_vs_6d": 2.0889,
+    "a_mae_vs_6d": 0.01587,
+    "profile_summary": {
+      "cond_cache_ms": 52.8986,
+      "dit": {
+        "total_ms": 15743.9,
+        "step0_ms": 1943.85,
+        "cached_steps_ms": 13799.9,
+        "embed_pack_ms": 29.3527,
+        "norm_ms": 3.18094,
+        "attn_proj_ms": 3705.51,
+        "rope_ms": 183.404,
+        "attn_ms": 3952.59,
+        "ffn_ms": 7510.56,
+        "residual_ms": 322.327,
+        "final_proj_ms": 9.37077,
+        "euler_ms": 0.135089
+      },
+      "vae": {
+        "total_ms": 1552.8,
+        "denorm_ms": 0.232693,
+        "conv1x1_ms": 36.3437,
+        "conv1x1_calls": 6,
+        "conv3x3_ms": 889.603,
+        "conv3x3_calls": 40,
+        "norm_ms": 127.614,
+        "mid_attn_ms": 22.1211,
+        "upsample_ms": 15.6765,
+        "dup_up_ms": 23.7685,
+        "add_ms": 46.6728,
+        "rgba_pack_ms": 0.085005
+      },
+      "png_save_ms": 112.448
+    }
+  },
+  {
+    "id": "vis_spatial_books",
+    "eq_cond": true,
+    "lat_max_abs_vs_6d": 1.18704,
+    "lat_rel_l2_vs_6d": 0.024915,
+    "lat_cos_vs_6d": 0.99968966,
+    "rgb_mae_vs_6d": 0.6855,
+    "a_mae_vs_6d": 0.0105,
+    "profile_summary": {
+      "cond_cache_ms": 53.5192,
+      "dit": {
+        "total_ms": 15722.3,
+        "step0_ms": 1936.96,
+        "cached_steps_ms": 13785.3,
+        "embed_pack_ms": 30.1522,
+        "norm_ms": 3.1727,
+        "attn_proj_ms": 3707.19,
+        "rope_ms": 183.601,
+        "attn_ms": 3931.59,
+        "ffn_ms": 7508.5,
+        "residual_ms": 322.588,
+        "final_proj_ms": 9.25848,
+        "euler_ms": 0.101804
+      },
+      "vae": {
+        "total_ms": 1549.05,
+        "denorm_ms": 0.232692,
+        "conv1x1_ms": 36.2838,
+        "conv1x1_calls": 6,
+        "conv3x3_ms": 890.416,
+        "conv3x3_calls": 40,
+        "norm_ms": 127.667,
+        "mid_attn_ms": 22.1689,
+        "upsample_ms": 15.5662,
+        "dup_up_ms": 23.7943,
+        "add_ms": 46.6063,
+        "rgba_pack_ms": 0.088325
+      },
+      "png_save_ms": 105.869
+    }
+  },
+  {
+    "id": "vis_multilingual_jp",
+    "eq_cond": true,
+    "lat_max_abs_vs_6d": 1.676291,
+    "lat_rel_l2_vs_6d": 0.078964,
+    "lat_cos_vs_6d": 0.99688019,
+    "rgb_mae_vs_6d": 2.7628,
+    "a_mae_vs_6d": 0.01011,
+    "profile_summary": {
+      "cond_cache_ms": 31.4699,
+      "dit": {
+        "total_ms": 15754.8,
+        "step0_ms": 1937.85,
+        "cached_steps_ms": 13816.9,
+        "embed_pack_ms": 29.2855,
+        "norm_ms": 3.17766,
+        "attn_proj_ms": 3720.46,
+        "rope_ms": 183.625,
+        "attn_ms": 3951.54,
+        "ffn_ms": 7510.17,
+        "residual_ms": 320.756,
+        "final_proj_ms": 9.19973,
+        "euler_ms": 0.097887
+      },
+      "vae": {
+        "total_ms": 1556.24,
+        "denorm_ms": 0.241892,
+        "conv1x1_ms": 36.3184,
+        "conv1x1_calls": 6,
+        "conv3x3_ms": 891.419,
+        "conv3x3_calls": 40,
+        "norm_ms": 127.764,
+        "mid_attn_ms": 22.0197,
+        "upsample_ms": 15.5597,
+        "dup_up_ms": 23.7892,
+        "add_ms": 46.5818,
+        "rgba_pack_ms": 0.091445
+      },
+      "png_save_ms": 105.331
+    }
+  },
+  {
+    "id": "vis_composition_cafe",
+    "eq_cond": true,
+    "lat_max_abs_vs_6d": 1.965734,
+    "lat_rel_l2_vs_6d": 0.059344,
+    "lat_cos_vs_6d": 0.99823872,
+    "rgb_mae_vs_6d": 2.128,
+    "a_mae_vs_6d": 0.01461,
+    "profile_summary": {
+      "cond_cache_ms": 61.0862,
+      "dit": {
+        "total_ms": 15731,
+        "step0_ms": 1935.52,
+        "cached_steps_ms": 13795.4,
+        "embed_pack_ms": 29.3288,
+        "norm_ms": 3.17502,
+        "attn_proj_ms": 3718.63,
+        "rope_ms": 183.583,
+        "attn_ms": 3930.04,
+        "ffn_ms": 7511.54,
+        "residual_ms": 318.895,
+        "final_proj_ms": 9.22421,
+        "euler_ms": 0.104807
+      },
+      "vae": {
+        "total_ms": 1552.42,
+        "denorm_ms": 0.235652,
+        "conv1x1_ms": 36.2493,
+        "conv1x1_calls": 6,
+        "conv3x3_ms": 889.429,
+        "conv3x3_calls": 40,
+        "norm_ms": 127.754,
+        "mid_attn_ms": 21.9985,
+        "upsample_ms": 15.5274,
+        "dup_up_ms": 23.786,
+        "add_ms": 46.6722,
+        "rgba_pack_ms": 0.087925
+      },
+      "png_save_ms": 105.79
+    }
+  },
+  {
+    "id": "vis_transparency_badge",
+    "eq_cond": true,
+    "lat_max_abs_vs_6d": 0.104866,
+    "lat_rel_l2_vs_6d": 0.004754,
+    "lat_cos_vs_6d": 0.9999887,
+    "rgb_mae_vs_6d": 0.2125,
+    "a_mae_vs_6d": 0.08722,
+    "profile_summary": {
+      "cond_cache_ms": 32.3931,
+      "dit": {
+        "total_ms": 15746.6,
+        "step0_ms": 1938.89,
+        "cached_steps_ms": 13807.6,
+        "embed_pack_ms": 27.5688,
+        "norm_ms": 3.18398,
+        "attn_proj_ms": 3705.27,
+        "rope_ms": 183.7,
+        "attn_ms": 3961.38,
+        "ffn_ms": 7510.72,
+        "residual_ms": 318.855,
+        "final_proj_ms": 9.16565,
+        "euler_ms": 0.100008
+      },
+      "vae": {
+        "total_ms": 1546.24,
+        "denorm_ms": 0.249373,
+        "conv1x1_ms": 36.2916,
+        "conv1x1_calls": 6,
+        "conv3x3_ms": 887.495,
+        "conv3x3_calls": 40,
+        "norm_ms": 127.803,
+        "mid_attn_ms": 22.3231,
+        "upsample_ms": 15.5729,
+        "dup_up_ms": 23.7597,
+        "add_ms": 46.6574,
+        "rgba_pack_ms": 0.086525
+      },
+      "png_save_ms": 41.741
+    }
+  }
+]

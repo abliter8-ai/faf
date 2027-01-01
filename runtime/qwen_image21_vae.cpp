@@ -38,26 +38,17 @@ struct ScopedGpuTimer {
     }
 };
 
-struct VaeWs {
-    // Only 1x1 convs use im2col scratch now (all 40 3x3 convs use zero-im2col direct packed WMMA -> saves ~45 MiB!)
-    static constexpr int64_t kMaxM = 1024;
-    static constexpr int64_t kMaxKPad = 1152;
-    static constexpr int64_t kMaxCout = 3456;
-
-    DeviceBuffer<uint16_t> col_hi, col_lo;
-    DeviceBuffer<float> y_hi, y_lo;
-
-    VaeWs()
-        : col_hi((size_t)(kMaxM * kMaxKPad), "vae col_hi"),
-          col_lo((size_t)(kMaxM * kMaxKPad), "vae col_lo"),
-          y_hi((size_t)(kMaxM * kMaxCout), "vae y_hi"),
-          y_lo((size_t)(kMaxM * kMaxCout), "vae y_lo") {}
-};
-
 DeviceBuffer<uint16_t> pack_w3x3(const uint16_t *w_src, int64_t Cin, int64_t Cout, hipStream_t stream) {
     int64_t n = ((Cout + 15) >> 4) * (Cin >> 4) * 9 * 256;
     DeviceBuffer<uint16_t> buf((size_t)n, "vae w3x3_pk");
     kernels::vae_pack_conv3x3_w_bf16(w_src, buf.get(), Cin, Cout, stream);
+    return buf;
+}
+
+DeviceBuffer<uint16_t> pack_w1x1(const uint16_t *w_src, int64_t Cin, int64_t Cout, hipStream_t stream) {
+    int64_t n = ((Cout + 15) >> 4) * (Cin >> 4) * 256;
+    DeviceBuffer<uint16_t> buf((size_t)n, "vae w1x1_pk");
+    kernels::vae_pack_conv1x1_w_bf16(w_src, buf.get(), Cin, Cout, stream);
     return buf;
 }
 
@@ -69,39 +60,12 @@ void timed_conv3x3_pk(const float *x, const uint16_t *w_pk, const float *b, floa
     kernels::vae_conv3x3_direct_pk_bf16x2_f32(x, w_pk, b, y, Cin, Cout, H, W, stream);
 }
 
-void timed_conv2d(const float *x, const uint16_t *w, const float *b, float *y,
-                  int64_t Cin, int64_t Cout, int64_t H, int64_t W,
-                  int64_t kh, int64_t kw, int64_t pad, hipStream_t stream,
-                  VaeProfile *p, VaeWs *ws = nullptr, const uint16_t *w_padded = nullptr) {
-    double *acc = nullptr;
-    if (p) {
-        if (kh == 1 && kw == 1) { acc = &p->conv1x1_ms; ++p->conv1x1_calls; }
-        else { acc = &p->conv3x3_ms; ++p->conv3x3_calls; }
-    }
-    ScopedGpuTimer tm(acc, stream);
-    const int64_t K_raw = Cin * kh * kw;
-    const int64_t K_pad = (K_raw + 63) & ~int64_t(63);
-    const uint16_t *w_use = (K_raw == K_pad) ? w : w_padded;
-    if (ws && w_use && K_pad <= VaeWs::kMaxKPad && Cout <= VaeWs::kMaxCout) {
-        const int64_t max_sh = std::max<int64_t>(1, VaeWs::kMaxM / W);
-        for (int64_t oh0 = 0; oh0 < H; oh0 += max_sh) {
-            const int64_t sh = std::min<int64_t>(max_sh, H - oh0);
-            const int64_t M_tile = sh * W;
-            if (M_tile > VaeWs::kMaxM) {
-                kernels::vae_conv2d_bf16w_f32(x, w, b, y, Cin, Cout, H, W, kh, kw, pad, stream);
-                return;
-            }
-            kernels::vae_im2col_f32_to_bf16x2(x, ws->col_hi.get(), ws->col_lo.get(),
-                                              Cin, H, W, kh, kw, pad, oh0, sh, K_pad, stream);
-            kernels::linear_bf16w_wmma(ws->col_hi.get(), w_use, ws->y_hi.get(),
-                                       M_tile, Cout, K_pad, kernels::Act::BF16, kernels::Act::F32, stream);
-            kernels::linear_bf16w_wmma(ws->col_lo.get(), w_use, ws->y_lo.get(),
-                                       M_tile, Cout, K_pad, kernels::Act::BF16, kernels::Act::F32, stream);
-            kernels::vae_scatter_sum_bias_f32(ws->y_hi.get(), ws->y_lo.get(), b, y, Cout, H, W, oh0, sh, stream);
-        }
-        return;
-    }
-    kernels::vae_conv2d_bf16w_f32(x, w, b, y, Cin, Cout, H, W, kh, kw, pad, stream);
+void timed_conv1x1_pk(const float *x, const uint16_t *w_pk, const float *b, float *y,
+                      int64_t Cin, int64_t Cout, int64_t H, int64_t W,
+                      hipStream_t stream, VaeProfile *p) {
+    if (p) ++p->conv1x1_calls;
+    ScopedGpuTimer tm(p ? &p->conv1x1_ms : nullptr, stream);
+    kernels::vae_conv1x1_direct_pk_bf16x2_f32(x, w_pk, b, y, Cin, Cout, H, W, stream);
 }
 
 void run_mid_attn_fast(const float *qkv, float *out, int64_t C, int64_t HW, hipStream_t stream) {
@@ -152,12 +116,8 @@ QwenImage21VaeDecoder::ResBlock QwenImage21VaeDecoder::load_res(const std::strin
     r.b6 = w_->f32(p + "residual.6.bias", {cout});
     if (cin != cout) {
         r.w_sc = w_->bf16(p + "shortcut.weight", {cout, cin, 1, 1, 1});
+        r.w_sc_pk = pack_w1x1(r.w_sc, cin, cout, nullptr);
         r.b_sc = w_->f32(p + "shortcut.bias", {cout});
-        const int64_t k_pad = (cin + 63) & ~int64_t(63);
-        if (k_pad != cin) {
-            r.w_sc_pad = DeviceBuffer<uint16_t>((size_t)(cout * k_pad), "vae w_sc_pad");
-            kernels::vae_pad_w_bf16(r.w_sc, r.w_sc_pad.get(), cout, cin, k_pad, nullptr);
-        }
     }
     return r;
 }
@@ -168,6 +128,7 @@ QwenImage21VaeDecoder::QwenImage21VaeDecoder(const std::string &faf_path)
               "QwenImage21VaeDecoder: expected kind=qwen_image21_vae_dec in ", faf_path);
 
     conv2_w_ = w_->bf16("conv2.weight", {64, 64, 1, 1, 1});
+    conv2_w_pk_ = pack_w1x1(conv2_w_, 64, 64, nullptr);
     conv2_b_ = w_->f32("conv2.bias", {64});
     d_conv1_w_ = w_->bf16("decoder.conv1.weight", {1152, 64, 1, 3, 3});
     d_conv1_w_pk_ = pack_w3x3(d_conv1_w_, 64, 1152, nullptr);
@@ -176,8 +137,10 @@ QwenImage21VaeDecoder::QwenImage21VaeDecoder(const std::string &faf_path)
     mid0_ = load_res("decoder.middle.0.", 1152, 1152);
     mid_norm_g_ = w_->f32("decoder.middle.1.norm.gamma", {1152, 1, 1});
     mid_qkv_w_ = w_->bf16("decoder.middle.1.to_qkv.weight", {3456, 1152, 1, 1});
+    mid_qkv_w_pk_ = pack_w1x1(mid_qkv_w_, 1152, 3456, nullptr);
     mid_qkv_b_ = w_->f32("decoder.middle.1.to_qkv.bias", {3456});
     mid_proj_w_ = w_->bf16("decoder.middle.1.proj.weight", {1152, 1152, 1, 1});
+    mid_proj_w_pk_ = pack_w1x1(mid_proj_w_, 1152, 1152, nullptr);
     mid_proj_b_ = w_->f32("decoder.middle.1.proj.bias", {1152});
     mid2_ = load_res("decoder.middle.2.", 1152, 1152);
 
@@ -223,7 +186,7 @@ QwenImage21VaeDecoder::QwenImage21VaeDecoder(const std::string &faf_path)
 DeviceBuffer<float> QwenImage21VaeDecoder::run_res(const ResBlock &rb, const float *x,
                                                    int64_t H, int64_t W, hipStream_t stream,
                                                    VaeProfile *p, void *ws_ptr) {
-    auto *ws = static_cast<VaeWs *>(ws_ptr);
+    (void)ws_ptr;
     const int64_t hw = H * W;
     DeviceBuffer<float> t1((size_t)(rb.cin * hw), "vae rb t1");
     DeviceBuffer<float> h((size_t)(rb.cout * hw), "vae rb h");
@@ -237,8 +200,7 @@ DeviceBuffer<float> QwenImage21VaeDecoder::run_res(const ResBlock &rb, const flo
 
     if (rb.cin != rb.cout) {
         DeviceBuffer<float> sc((size_t)(rb.cout * hw), "vae rb sc");
-        timed_conv2d(x, rb.w_sc, rb.b_sc, sc.get(), rb.cin, rb.cout, H, W, 1, 1, 0, stream, p, ws,
-                     rb.w_sc_pad.size() ? rb.w_sc_pad.get() : nullptr);
+        timed_conv1x1_pk(x, rb.w_sc_pk.get(), rb.b_sc, sc.get(), rb.cin, rb.cout, H, W, stream, p);
         ScopedGpuTimer tm(p ? &p->add_ms : nullptr, stream);
         kernels::vae_add_f32(sc.get(), out.get(), out.get(), rb.cout * hw, stream);
     } else {
@@ -293,28 +255,26 @@ std::vector<uint8_t> QwenImage21VaeDecoder::decode_rgba(const float *z_nchw_dev,
             FAF_HIP_CHECK(hipMemcpyAsync(z_un.get(), zh.data(), zh.size() * 4, hipMemcpyHostToDevice, stream), "vae z_un H2D");
         }
 
-        VaeWs ws;
-
         DeviceBuffer<float> z1((size_t)(64 * H * W), "vae conv2");
-        timed_conv2d(z_un.get(), conv2_w_, conv2_b_, z1.get(), 64, 64, H, W, 1, 1, 0, stream, p, &ws);
+        timed_conv1x1_pk(z_un.get(), conv2_w_pk_.get(), conv2_b_, z1.get(), 64, 64, H, W, stream, p);
 
         DeviceBuffer<float> x((size_t)(1152 * H * W), "vae d_conv1");
         timed_conv3x3_pk(z1.get(), d_conv1_w_pk_.get(), d_conv1_b_, x.get(), 64, 1152, H, W, stream, p);
 
         // middle.0 -> middle.1 (self-attn) -> middle.2
-        x = run_res(mid0_, x.get(), H, W, stream, p, &ws);
+        x = run_res(mid0_, x.get(), H, W, stream, p, nullptr);
         {
             DeviceBuffer<float> xn((size_t)(1152 * H * W), "vae mid norm");
             DeviceBuffer<float> qkv((size_t)(3456 * H * W), "vae mid qkv");
             DeviceBuffer<float> ao((size_t)(1152 * H * W), "vae mid ao");
             DeviceBuffer<float> ap((size_t)(1152 * H * W), "vae mid ap");
             { ScopedGpuTimer tm(p ? &p->norm_ms : nullptr, stream); kernels::vae_rmsnorm_2d_f32(x.get(), mid_norm_g_, xn.get(), 1152, H, W, kRmsEps, false, stream); }
-            timed_conv2d(xn.get(), mid_qkv_w_, mid_qkv_b_, qkv.get(), 1152, 3456, H, W, 1, 1, 0, stream, p, &ws);
+            timed_conv1x1_pk(xn.get(), mid_qkv_w_pk_.get(), mid_qkv_b_, qkv.get(), 1152, 3456, H, W, stream, p);
             { ScopedGpuTimer tm(p ? &p->mid_attn_ms : nullptr, stream); run_mid_attn_fast(qkv.get(), ao.get(), 1152, H * W, stream); }
-            timed_conv2d(ao.get(), mid_proj_w_, mid_proj_b_, ap.get(), 1152, 1152, H, W, 1, 1, 0, stream, p, &ws);
+            timed_conv1x1_pk(ao.get(), mid_proj_w_pk_.get(), mid_proj_b_, ap.get(), 1152, 1152, H, W, stream, p);
             { ScopedGpuTimer tm(p ? &p->add_ms : nullptr, stream); kernels::vae_add_f32(x.get(), ap.get(), x.get(), 1152 * H * W, stream); }
         }
-        x = run_res(mid2_, x.get(), H, W, stream, p, &ws);
+        x = run_res(mid2_, x.get(), H, W, stream, p, nullptr);
 
         // 5 upsample stages (stages 0..3 include parameter-free DupUp3D residual shortcut)
         for (size_t s = 0; s < stages_.size(); ++s) {
@@ -326,7 +286,7 @@ std::vector<uint8_t> QwenImage21VaeDecoder::decode_rgba(const float *z_nchw_dev,
                 cur = x_stage_in.get();
             }
             for (size_t ri = 0; ri < st.res.size(); ++ri) {
-                x = run_res(st.res[ri], (ri == 0) ? cur : x.get(), H, W, stream, p, &ws);
+                x = run_res(st.res[ri], (ri == 0) ? cur : x.get(), H, W, stream, p, nullptr);
             }
             if (st.has_upsample) {
                 int64_t H2 = H * 2, W2 = W * 2;
@@ -359,6 +319,7 @@ std::vector<uint8_t> QwenImage21VaeDecoder::decode_rgba(const float *z_nchw_dev,
 }
 
 bool QwenImage21VaeDecoder::save_png(const std::string &path, const uint8_t *rgba, int width, int height) {
+    stbi_write_png_compression_level = 1;
     return stbi_write_png(path.c_str(), width, height, 4, rgba, width * 4) != 0;
 }
 

@@ -47,7 +47,7 @@ private:
     struct ResBlock {
         const float *g0 = nullptr, *b2 = nullptr, *g3 = nullptr, *b6 = nullptr, *b_sc = nullptr;
         const uint16_t *w2 = nullptr, *w6 = nullptr, *w_sc = nullptr;
-        DeviceBuffer<uint16_t> w2_pk, w6_pk, w_sc_pad;
+        DeviceBuffer<uint16_t> w2_pk, w6_pk, w_sc_pk;
         int64_t cin = 0, cout = 0;
     };
 
@@ -69,12 +69,13 @@ private:
     std::unique_ptr<FafDevice> w_;
     // post_quant conv2 [64, 64, 1, 1] + decoder.conv1 [1152, 64, 3, 3]
     const uint16_t *conv2_w_ = nullptr, *d_conv1_w_ = nullptr;
-    DeviceBuffer<uint16_t> d_conv1_w_pk_;
+    DeviceBuffer<uint16_t> conv2_w_pk_, d_conv1_w_pk_;
     const float *conv2_b_ = nullptr, *d_conv1_b_ = nullptr;
     // middle
     ResBlock mid0_, mid2_;
     const float *mid_norm_g_ = nullptr, *mid_qkv_b_ = nullptr, *mid_proj_b_ = nullptr;
     const uint16_t *mid_qkv_w_ = nullptr, *mid_proj_w_ = nullptr;
+    DeviceBuffer<uint16_t> mid_qkv_w_pk_, mid_proj_w_pk_;
     // upsamples 0..4
     std::vector<UpStage> stages_;
     // head
