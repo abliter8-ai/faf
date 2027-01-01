@@ -72,7 +72,7 @@ void timed_conv3x3_pk(const float *x, const uint16_t *w_pk, const float *b, floa
 void timed_conv2d(const float *x, const uint16_t *w, const float *b, float *y,
                   int64_t Cin, int64_t Cout, int64_t H, int64_t W,
                   int64_t kh, int64_t kw, int64_t pad, hipStream_t stream,
-                  VaeProfile *p, VaeWs *ws = nullptr) {
+                  VaeProfile *p, VaeWs *ws = nullptr, const uint16_t *w_padded = nullptr) {
     double *acc = nullptr;
     if (p) {
         if (kh == 1 && kw == 1) { acc = &p->conv1x1_ms; ++p->conv1x1_calls; }
@@ -81,7 +81,8 @@ void timed_conv2d(const float *x, const uint16_t *w, const float *b, float *y,
     ScopedGpuTimer tm(acc, stream);
     const int64_t K_raw = Cin * kh * kw;
     const int64_t K_pad = (K_raw + 63) & ~int64_t(63);
-    if (ws && K_raw == K_pad && K_pad <= VaeWs::kMaxKPad && Cout <= VaeWs::kMaxCout) {
+    const uint16_t *w_use = (K_raw == K_pad) ? w : w_padded;
+    if (ws && w_use && K_pad <= VaeWs::kMaxKPad && Cout <= VaeWs::kMaxCout) {
         const int64_t max_sh = std::max<int64_t>(1, VaeWs::kMaxM / W);
         for (int64_t oh0 = 0; oh0 < H; oh0 += max_sh) {
             const int64_t sh = std::min<int64_t>(max_sh, H - oh0);
@@ -92,9 +93,9 @@ void timed_conv2d(const float *x, const uint16_t *w, const float *b, float *y,
             }
             kernels::vae_im2col_f32_to_bf16x2(x, ws->col_hi.get(), ws->col_lo.get(),
                                               Cin, H, W, kh, kw, pad, oh0, sh, K_pad, stream);
-            kernels::linear_bf16w_wmma(ws->col_hi.get(), w, ws->y_hi.get(),
+            kernels::linear_bf16w_wmma(ws->col_hi.get(), w_use, ws->y_hi.get(),
                                        M_tile, Cout, K_pad, kernels::Act::BF16, kernels::Act::F32, stream);
-            kernels::linear_bf16w_wmma(ws->col_lo.get(), w, ws->y_lo.get(),
+            kernels::linear_bf16w_wmma(ws->col_lo.get(), w_use, ws->y_lo.get(),
                                        M_tile, Cout, K_pad, kernels::Act::BF16, kernels::Act::F32, stream);
             kernels::vae_scatter_sum_bias_f32(ws->y_hi.get(), ws->y_lo.get(), b, y, Cout, H, W, oh0, sh, stream);
         }
@@ -152,6 +153,11 @@ QwenImage21VaeDecoder::ResBlock QwenImage21VaeDecoder::load_res(const std::strin
     if (cin != cout) {
         r.w_sc = w_->bf16(p + "shortcut.weight", {cout, cin, 1, 1, 1});
         r.b_sc = w_->f32(p + "shortcut.bias", {cout});
+        const int64_t k_pad = (cin + 63) & ~int64_t(63);
+        if (k_pad != cin) {
+            r.w_sc_pad = DeviceBuffer<uint16_t>((size_t)(cout * k_pad), "vae w_sc_pad");
+            kernels::vae_pad_w_bf16(r.w_sc, r.w_sc_pad.get(), cout, cin, k_pad, nullptr);
+        }
     }
     return r;
 }
@@ -231,7 +237,8 @@ DeviceBuffer<float> QwenImage21VaeDecoder::run_res(const ResBlock &rb, const flo
 
     if (rb.cin != rb.cout) {
         DeviceBuffer<float> sc((size_t)(rb.cout * hw), "vae rb sc");
-        timed_conv2d(x, rb.w_sc, rb.b_sc, sc.get(), rb.cin, rb.cout, H, W, 1, 1, 0, stream, p, ws);
+        timed_conv2d(x, rb.w_sc, rb.b_sc, sc.get(), rb.cin, rb.cout, H, W, 1, 1, 0, stream, p, ws,
+                     rb.w_sc_pad.size() ? rb.w_sc_pad.get() : nullptr);
         ScopedGpuTimer tm(p ? &p->add_ms : nullptr, stream);
         kernels::vae_add_f32(sc.get(), out.get(), out.get(), rb.cout * hw, stream);
     } else {

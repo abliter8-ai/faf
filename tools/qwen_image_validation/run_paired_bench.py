@@ -161,7 +161,7 @@ def summarize(recs: list[dict], field: str) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bins", nargs="+", default=["faf_image_bridge_opt5", "faf_image_bridge_opt6"])
+    ap.add_argument("--bins", nargs="+", default=["faf_image_bridge_opt5", "faf_image_bridge_opt6b"])
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--out-json", required=True)
     args = ap.parse_args()
@@ -182,7 +182,14 @@ def main():
     perf_lvl = PERF_LEVEL.read_text().strip() if PERF_LEVEL.exists() else "unknown"
     print(f"power_dpm_force_performance_level={perf_lvl}", flush=True)
 
-    report = {"power_profile": perf_lvl, "cold": {}, "warm_repeated": {}, "warm_changed": {}, "raw": []}
+    import hashlib
+    bin_sha256 = {}
+    for b in args.bins:
+        bp = Path("/home/abliter8/faf/qwen-image-phase0") / b
+        if bp.exists():
+            bin_sha256[b] = hashlib.sha256(bp.read_bytes()).hexdigest()
+    report = {"power_profile": perf_lvl, "bins": args.bins, "bin_sha256": bin_sha256,
+              "cold": {}, "warm_repeated": {}, "warm_changed": {}, "raw": []}
 
     # 1 cold + 1 warmup per binary
     for b in args.bins:

@@ -47,7 +47,7 @@ private:
     struct ResBlock {
         const float *g0 = nullptr, *b2 = nullptr, *g3 = nullptr, *b6 = nullptr, *b_sc = nullptr;
         const uint16_t *w2 = nullptr, *w6 = nullptr, *w_sc = nullptr;
-        DeviceBuffer<uint16_t> w2_pk, w6_pk;
+        DeviceBuffer<uint16_t> w2_pk, w6_pk, w_sc_pad;
         int64_t cin = 0, cout = 0;
     };
 
