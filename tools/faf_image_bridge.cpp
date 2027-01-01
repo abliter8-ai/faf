@@ -9,7 +9,8 @@
 //                    [--cond-bin FILE [--cond-rows N] [--cond-mask FILE]] [--decode-latent FILE]
 //                    [--noise-bin FILE] [--sigmas-csv s0,s1,...] --out out.png
 //                    [--res 1024] [--steps 8] [--mu 0.69] [--seed 0]
-//                    [--on-demand-encoder] [--verify-det] [--profile] [--profile-json FILE]
+//                    [--on-demand-encoder] [--cond-cache-dir DIR [--cond-cache-max-mb 256]]
+//                    [--verify-det] [--profile] [--profile-json FILE]
 //                    [--dump-cond FILE] [--dump-sigmas FILE] [--dump-block0 FILE]
 //                    [--dump-step0-vel FILE] [--dump-step0-lat FILE] [--dump-latent FILE]
 //                    [--dump-vae-in FILE] [--dump-rgba FILE]
@@ -40,6 +41,8 @@ namespace {
 
 constexpr const char *kSystemPrompt =
     "<|im_start|>system\nComprehend and analyze the provided prompt.<|im_end|>\n";
+constexpr const char *kCondContract =
+    "qwen3vl_prenorm_bf16_v1|drop_sys_turn=1|cols=4096|max_seq=512";
 
 std::string render_t2i_template(const std::string &prompt) {
     return std::string(kSystemPrompt) + "<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n";
@@ -72,6 +75,8 @@ MemSnapshot sample_mem() {
 struct Args {
     std::string dit, vae, encoder, tokenizer, prompt, out = "out.png";
     std::string cond_bin, cond_mask, decode_latent, noise_bin, sigmas_csv;
+    std::string cond_cache_dir;
+    size_t cond_cache_max_mb = 256;
     std::string dump_cond, dump_sigmas, dump_block0, dump_step0_vel, dump_step0_lat;
     std::string dump_latent, dump_vae_in, dump_rgba, profile_json;
     int64_t cond_rows = 0;
@@ -119,6 +124,8 @@ Args parse_args(int argc, char **argv) {
         else if (k == "--mu") a.mu = std::stof(need());
         else if (k == "--seed") a.seed = std::stoull(need());
         else if (k == "--on-demand-encoder") a.on_demand_encoder = true;
+        else if (k == "--cond-cache-dir") a.cond_cache_dir = need();
+        else if (k == "--cond-cache-max-mb") a.cond_cache_max_mb = (size_t)std::stoull(need());
         else if (k == "--no-prefix-cache") a.no_prefix_cache = true;
         else if (k == "--warm-repeats") a.warm_repeats = std::stoll(need());
         else if (k == "--verify-det") a.verify_det = true;
@@ -168,6 +175,8 @@ void write_bin(const std::string &path, const void *data, size_t bytes) {
 }
 
 void write_profile_json(const std::string &path, const Args &a,
+                        const std::string &cond_cache_status, const std::string &cond_cache_key,
+                        double cond_cache_ms,
                         double enc_load_ms, double enc_fwd_ms,
                         double dit_load_ms, const faf::DitProfile &dp,
                         double vae_load_ms, const faf::VaeProfile &vp,
@@ -178,7 +187,10 @@ void write_profile_json(const std::string &path, const Args &a,
     FAF_CHECK(bool(f), "cannot open profile json: ", path);
     f << "{\n";
     f << "  \"res\": " << a.res << ", \"steps\": " << a.steps << ", \"mu\": " << a.mu
-      << ", \"prefix_cache\": " << (a.no_prefix_cache ? "false" : "true") << ",\n";
+      << ", \"prefix_cache\": " << (a.no_prefix_cache ? "false" : "true")
+      << ", \"cond_cache\": \"" << cond_cache_status << "\""
+      << ", \"cond_cache_key\": \"" << cond_cache_key << "\""
+      << ", \"cond_cache_ms\": " << cond_cache_ms << ",\n";
     f << "  \"encoder_load_ms\": " << enc_load_ms << ",\n";
     f << "  \"encoder_forward_ms\": " << enc_fwd_ms << ",\n";
     f << "  \"dit_load_ms\": " << dit_load_ms << ",\n";
@@ -227,7 +239,8 @@ int main(int argc, char **argv) {
         };
 
         MemSnapshot mem_start = sample_mem(), mem_enc = mem_start, mem_dit = mem_start, mem_vae = mem_start;
-        double enc_load_ms = 0.0, enc_fwd_ms = 0.0, dit_load_ms = 0.0, vae_load_ms = 0.0, png_save_ms = 0.0;
+        double enc_load_ms = 0.0, enc_fwd_ms = 0.0, cond_cache_ms = 0.0, dit_load_ms = 0.0, vae_load_ms = 0.0, png_save_ms = 0.0;
+        std::string cond_cache_status = "off", cond_cache_key_hex;
         faf::DitProfile dit_prof;
         faf::VaeProfile vae_prof;
 
@@ -255,28 +268,64 @@ int main(int argc, char **argv) {
             } else {
                 FAF_CHECK(!a.encoder.empty() && !a.tokenizer.empty() && !a.prompt.empty(),
                           "--encoder, --tokenizer, and --prompt required (or pass --cond-bin / --decode-latent)");
-                faf::Tokenizer tok(a.tokenizer);
-                int32_t im_start_id = tok.id_of("<|im_start|>");
-                std::string rendered = render_t2i_template(a.prompt);
-                auto ids = tok.encode(rendered);
-                int im_cnt = 0;
-                int64_t keep_start = 0;
-                for (size_t i = 0; i < ids.size(); ++i) {
-                    if (ids[i] == im_start_id && ++im_cnt == 2) { keep_start = (int64_t)i; break; }
+                bool cache_hit = false;
+                faf::CondCacheKey ckey;
+                if (!a.cond_cache_dir.empty()) {
+                    auto t_ck0 = std::chrono::steady_clock::now();
+                    const std::string tmpl_sig = std::string(kSystemPrompt) + "<|im_start|>user\n{PROMPT}<|im_end|>\n<|im_start|>assistant\n";
+                    ckey = faf::compute_cond_cache_key(a.encoder, a.tokenizer, tmpl_sig, kCondContract, a.prompt);
+                    cond_cache_key_hex = ckey.hex;
+                    std::string miss_reason;
+                    cache_hit = faf::cond_cache_load(a.cond_cache_dir, ckey, 4096, cond, miss_reason, stream);
+                    cond_cache_ms = ms_since(t_ck0, std::chrono::steady_clock::now());
+                    if (cache_hit) {
+                        cond_cache_status = "hit";
+                        mem_enc = sample_mem();
+                        std::fprintf(stderr,
+                                     "cond_cache=hit key=%s rows=%lld cols=%lld bytes=%zu (%.1f ms, encoder skipped)\n",
+                                     ckey.hex.substr(0, 16).c_str(),
+                                     (long long)cond.rows, (long long)cond.cols,
+                                     (size_t)(cond.rows * cond.cols * 2), cond_cache_ms);
+                    } else {
+                        cond_cache_status = "miss";
+                        std::fprintf(stderr, "cond_cache=miss key=%s reason=%s (%.1f ms)\n",
+                                     ckey.hex.substr(0, 16).c_str(), miss_reason.c_str(), cond_cache_ms);
+                    }
                 }
-                {
-                    auto t_l0 = std::chrono::steady_clock::now();
-                    auto enc = std::make_unique<faf::Qwen3VlTextModel>(a.encoder, 512);
-                    auto t_l1 = std::chrono::steady_clock::now();
-                    enc_load_ms = ms_since(t_l0, t_l1);
-                    cond = enc->encode_tokens(ids, keep_start, stream);
-                    FAF_HIP_CHECK(hipStreamSynchronize(stream), "q3vl sync");
-                    enc_fwd_ms = ms_since(t_l1, std::chrono::steady_clock::now());
-                    mem_enc = sample_mem();
-                    std::fprintf(stderr, "encoded %zu tokens -> kept [%lld, %lld] source=%s (load %.2fs, fwd %.2fs)%s\n",
-                                 ids.size(), (long long)cond.rows, (long long)cond.cols, cond.source_kind.c_str(),
-                                 enc_load_ms / 1000.0, enc_fwd_ms / 1000.0,
-                                 a.on_demand_encoder ? " [unloading]" : "");
+                if (!cache_hit) {
+                    faf::Tokenizer tok(a.tokenizer);
+                    int32_t im_start_id = tok.id_of("<|im_start|>");
+                    std::string rendered = render_t2i_template(a.prompt);
+                    auto ids = tok.encode(rendered);
+                    int im_cnt = 0;
+                    int64_t keep_start = 0;
+                    for (size_t i = 0; i < ids.size(); ++i) {
+                        if (ids[i] == im_start_id && ++im_cnt == 2) { keep_start = (int64_t)i; break; }
+                    }
+                    {
+                        auto t_l0 = std::chrono::steady_clock::now();
+                        auto enc = std::make_unique<faf::Qwen3VlTextModel>(a.encoder, 512);
+                        auto t_l1 = std::chrono::steady_clock::now();
+                        enc_load_ms = ms_since(t_l0, t_l1);
+                        cond = enc->encode_tokens(ids, keep_start, stream);
+                        FAF_HIP_CHECK(hipStreamSynchronize(stream), "q3vl sync");
+                        enc_fwd_ms = ms_since(t_l1, std::chrono::steady_clock::now());
+                        mem_enc = sample_mem();
+                        std::fprintf(stderr, "encoded %zu tokens -> kept [%lld, %lld] source=%s (load %.2fs, fwd %.2fs)%s\n",
+                                     ids.size(), (long long)cond.rows, (long long)cond.cols, cond.source_kind.c_str(),
+                                     enc_load_ms / 1000.0, enc_fwd_ms / 1000.0,
+                                     a.on_demand_encoder ? " [unloading]" : "");
+                    }
+                    if (!a.cond_cache_dir.empty()) {
+                        auto t_cs0 = std::chrono::steady_clock::now();
+                        size_t wb = faf::cond_cache_store(a.cond_cache_dir, ckey, cond,
+                                                          keep_start, (int64_t)ids.size(),
+                                                          a.cond_cache_max_mb, stream);
+                        double cs_ms = ms_since(t_cs0, std::chrono::steady_clock::now());
+                        cond_cache_ms += cs_ms;
+                        std::fprintf(stderr, "cond_cache=stored key=%s bytes=%zu max_mb=%zu (%.1f ms)\n",
+                                     ckey.hex.substr(0, 16).c_str(), wb, a.cond_cache_max_mb, cs_ms);
+                    }
                 }
             }
             if (!a.dump_cond.empty()) {
@@ -433,7 +482,8 @@ int main(int argc, char **argv) {
                          mem_vae.hwm_mb, mem_vae.hip_total_mb,
                          mem_start.hip_used_mb, mem_enc.hip_used_mb, mem_dit.hip_used_mb, mem_vae.hip_used_mb);
             if (!a.profile_json.empty()) {
-                write_profile_json(a.profile_json, a, enc_load_ms, enc_fwd_ms,
+                write_profile_json(a.profile_json, a, cond_cache_status, cond_cache_key_hex, cond_cache_ms,
+                                   enc_load_ms, enc_fwd_ms,
                                    dit_load_ms, dit_prof, vae_load_ms, vae_prof,
                                    png_save_ms, mem_start, mem_enc, mem_dit, mem_vae);
             }

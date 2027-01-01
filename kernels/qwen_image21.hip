@@ -1545,6 +1545,19 @@ void qi_flash_attn_8w_bf16x2(const uint16_t *q, const uint16_t *k, const uint16_
                              const uint16_t *cache_k, const uint16_t *cache_v,
                              uint16_t *out, int64_t prefix_len, int64_t img_len, int64_t H,
                              bool prefix_cached, hipStream_t stream) {
+    if (!prefix_cached && prefix_len > 0 && img_len > 0) {
+        // On gfx1151, v_wmma_f32_16x16x16_bf16 propagates the sign bit of (0.0 * v[j]) (and NaN)
+        // within a 16-key tile. Launch prefix causal attention in isolation (img_len=0, never reads
+        // image Q/K/V) and image bidirectional attention on the prefix-cached layout (identical
+        // row tiling, 0 extra VGPRs/spills, and guaranteed prefix_cache=on vs off bit-identity).
+        const int64_t stride = prefix_len * H * 128;
+        dim3 grid_p((unsigned)((prefix_len + 127) / 128), (unsigned)H);
+        k_qi_flash_attn_8w_bf16x2<<<grid_p, 256, 0, stream>>>(q, k, v, nullptr, nullptr, out, prefix_len, 0, H, false);
+        dim3 grid_i((unsigned)((img_len + 127) / 128), (unsigned)H);
+        k_qi_flash_attn_8w_bf16x2<<<grid_i, 256, 0, stream>>>(
+            q + stride, k + stride, v + stride, k, v, out + stride, prefix_len, img_len, H, true);
+        return;
+    }
     const int64_t q_total = prefix_cached ? img_len : (prefix_len + img_len);
     dim3 grid((unsigned)((q_total + 127) / 128), (unsigned)H);
     k_qi_flash_attn_8w_bf16x2<<<grid, 256, 0, stream>>>(q, k, v, cache_k, cache_v, out, prefix_len, img_len, H, prefix_cached);

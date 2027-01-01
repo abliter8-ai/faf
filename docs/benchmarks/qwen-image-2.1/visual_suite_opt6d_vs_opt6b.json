@@ -1,0 +1,177 @@
+[
+  {
+    "id": "vis_photo_irish",
+    "seed": 1001,
+    "cond_cache": "hit",
+    "cond_cache_ms": 31.0,
+    "enc_load_ms": 0,
+    "enc_fwd_ms": 0,
+    "eq_vs_opt6b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": false,
+      "rgba_u8.bin": false,
+      "faf.png": false
+    },
+    "lat_max_abs_vs_6b": 0.354509,
+    "lat_rel_l2_vs_6b": 0.012022,
+    "lat_cos_vs_6b": 0.99992775,
+    "rgb_mae_vs_6b": 0.4351,
+    "a_mae_vs_6b": 0.00377,
+    "sha256": {
+      "cond_bf16.bin": "274f668a6550723642d662b1751164001cebad57b5696ea032fbacbb6812574f",
+      "final_lat_f32.bin": "5900201b4b1776c80840cddb9ec79b853f033ed06e659c1483c974247c12965f",
+      "rgba_u8.bin": "a0fbf14abd6184b90ba2f943c1a71f2e7a703d3e5a21b3e662cea15a1f010be2",
+      "faf.png": "290206aed88bf203f2ad03e66da1ea888f3dc968ca10f36e24bce73ed577c836"
+    }
+  },
+  {
+    "id": "vis_anatomy_hands",
+    "seed": 1002,
+    "cond_cache": "hit",
+    "cond_cache_ms": 28.7,
+    "enc_load_ms": 0,
+    "enc_fwd_ms": 0,
+    "eq_vs_opt6b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    },
+    "lat_max_abs_vs_6b": 0.0,
+    "lat_rel_l2_vs_6b": 0.0,
+    "lat_cos_vs_6b": 1.0,
+    "rgb_mae_vs_6b": 0.0,
+    "a_mae_vs_6b": 0.0,
+    "sha256": {
+      "cond_bf16.bin": "da414b1c5b60562721a216120ff8968a1dc3bc04650ad59407d1322c5e592f88",
+      "final_lat_f32.bin": "bb86e3dec8ef98e99bdb739177363397cd26d6fadeb6f8474a600422db2e0b64",
+      "rgba_u8.bin": "31bec880ee91f8e4a9989ab5a1efb681927b52ff4113ba2382bf6fa2d7e4fa19",
+      "faf.png": "30abafc5c6fffa9900c2ebdf95779ea4aba7091bf0c895626c8f99460217af14"
+    }
+  },
+  {
+    "id": "vis_typography_harbor",
+    "seed": 1003,
+    "cond_cache": "hit",
+    "cond_cache_ms": 28.9,
+    "enc_load_ms": 0,
+    "enc_fwd_ms": 0,
+    "eq_vs_opt6b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    },
+    "lat_max_abs_vs_6b": 0.0,
+    "lat_rel_l2_vs_6b": 0.0,
+    "lat_cos_vs_6b": 1.0,
+    "rgb_mae_vs_6b": 0.0,
+    "a_mae_vs_6b": 0.0,
+    "sha256": {
+      "cond_bf16.bin": "37bf694aa1a080af888471ad637b2fd372e7a560506bfb681134f35c6b3bfce7",
+      "final_lat_f32.bin": "cc0a29709ed3eaba57e3a1d97c4a88e3c3a38e83502faacb007c28183737fb4d",
+      "rgba_u8.bin": "fc59a910829fcff5e48073177dc6893e9e93a7ee863cfbddb3c457bc7940321e",
+      "faf.png": "eabc72ca14d64d62ef82f939be7bfef732c46cacd97180e40c7c02476d205699"
+    }
+  },
+  {
+    "id": "vis_spatial_books",
+    "seed": 1004,
+    "cond_cache": "hit",
+    "cond_cache_ms": 29.2,
+    "enc_load_ms": 0,
+    "enc_fwd_ms": 0,
+    "eq_vs_opt6b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    },
+    "lat_max_abs_vs_6b": 0.0,
+    "lat_rel_l2_vs_6b": 0.0,
+    "lat_cos_vs_6b": 1.0,
+    "rgb_mae_vs_6b": 0.0,
+    "a_mae_vs_6b": 0.0,
+    "sha256": {
+      "cond_bf16.bin": "4561b87c10cdb97fa28c1c4ba31cc61fbdabc3feb5002f98a3aed6621641f751",
+      "final_lat_f32.bin": "da0760abaad0b12a694da7ea17bca03471966c481cb0ce6433bf36e4c64b1ed1",
+      "rgba_u8.bin": "88b7c75026ba45845e954e01ae0a474d5a21986ba1f7b2dc49062b2a6ea800b9",
+      "faf.png": "b859a1953e0d263b2fcf70ef0c402b1f87cf95ab9dbad7aa4d5315f37a014eb3"
+    }
+  },
+  {
+    "id": "vis_multilingual_jp",
+    "seed": 1005,
+    "cond_cache": "hit",
+    "cond_cache_ms": 28.8,
+    "enc_load_ms": 0,
+    "enc_fwd_ms": 0,
+    "eq_vs_opt6b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    },
+    "lat_max_abs_vs_6b": 0.0,
+    "lat_rel_l2_vs_6b": 0.0,
+    "lat_cos_vs_6b": 1.0,
+    "rgb_mae_vs_6b": 0.0,
+    "a_mae_vs_6b": 0.0,
+    "sha256": {
+      "cond_bf16.bin": "a8694a714e6e10c5aeba6405328e7d4aa52c6480b39f10ffa290a0d8f4524869",
+      "final_lat_f32.bin": "68316a2be448720f3f49bc20d923e5e8328eb29912e4b8cfd1830810686ba56a",
+      "rgba_u8.bin": "527f40d02ed207905f07e29efdce02c7e3398ee5ca695b9bc86cc99924990cda",
+      "faf.png": "9872972638ab4f5f26afbee61fadae854090028ce02b08b4b9a712048185c29a"
+    }
+  },
+  {
+    "id": "vis_composition_cafe",
+    "seed": 1006,
+    "cond_cache": "hit",
+    "cond_cache_ms": 29.5,
+    "enc_load_ms": 0,
+    "enc_fwd_ms": 0,
+    "eq_vs_opt6b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    },
+    "lat_max_abs_vs_6b": 0.0,
+    "lat_rel_l2_vs_6b": 0.0,
+    "lat_cos_vs_6b": 1.0,
+    "rgb_mae_vs_6b": 0.0,
+    "a_mae_vs_6b": 0.0,
+    "sha256": {
+      "cond_bf16.bin": "079b3d2d47ff6ed1eb5115f99e8b80790d9e2b1bc51ba35a94c903f54a0f95bb",
+      "final_lat_f32.bin": "897e46971bd24ceb30db83341fc73723d813b63614cf87c0d17490feb2acc234",
+      "rgba_u8.bin": "582fb8cbd71d82a7a1c8464532ef2cb2204ce667c303baa47d1a60f3073bdd40",
+      "faf.png": "ab17e1492de523210f0c7fbed64bb03d0f7af57465afcd1483978149fa427154"
+    }
+  },
+  {
+    "id": "vis_transparency_badge",
+    "seed": 1007,
+    "cond_cache": "hit",
+    "cond_cache_ms": 28.9,
+    "enc_load_ms": 0,
+    "enc_fwd_ms": 0,
+    "eq_vs_opt6b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "rgba_u8.bin": true,
+      "faf.png": true
+    },
+    "lat_max_abs_vs_6b": 0.0,
+    "lat_rel_l2_vs_6b": 0.0,
+    "lat_cos_vs_6b": 1.0,
+    "rgb_mae_vs_6b": 0.0,
+    "a_mae_vs_6b": 0.0,
+    "sha256": {
+      "cond_bf16.bin": "1e73000bf36a5f96d21c8e3bb561dcc0d88f57fb0b59f02026c02c3a3e8a4618",
+      "final_lat_f32.bin": "c3e855efd4be04ca1b36b0b63efecb8a74bb0dda4764324ff28617ec0f67253d",
+      "rgba_u8.bin": "2172406f4b96b9eb949bcadc782fe280747ed68a5184a0d9f0f49b8c48682cb8",
+      "faf.png": "c9069113f722a3683aaae7094d25bc83b5beba1fb64b3f76ad281a54b92de925"
+    }
+  }
+]
