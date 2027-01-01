@@ -1,0 +1,336 @@
+{
+  "binary": "faf_image_bridge_opt14b",
+  "total_fails": 11,
+  "cases": [
+    {
+      "res": 64,
+      "I": 16,
+      "P": 33,
+      "M0": 49,
+      "eq": true,
+      "on": {
+        "lat": "3f7e2092dc12cd2040c1e1abc30f8cf370a3f9749e5064457daeca6c2dac74ce",
+        "rgba": "db06d9a01ce09994cafbba68e4ca12540ebb8b66f8f45c4f43706dc3c8e98cb2"
+      },
+      "off": {
+        "lat": "3f7e2092dc12cd2040c1e1abc30f8cf370a3f9749e5064457daeca6c2dac74ce",
+        "rgba": "db06d9a01ce09994cafbba68e4ca12540ebb8b66f8f45c4f43706dc3c8e98cb2"
+      }
+    },
+    {
+      "res": 64,
+      "I": 16,
+      "P": 47,
+      "M0": 63,
+      "eq": true,
+      "on": {
+        "lat": "226d3f2449cbf1a3bc9d2e46f109326a106b8213fdae0a09608677acf69899a2",
+        "rgba": "cfdc0f983f1a1206554133bd1c3f0f32b29a04030f7423944c16190f82cbb6b1"
+      },
+      "off": {
+        "lat": "226d3f2449cbf1a3bc9d2e46f109326a106b8213fdae0a09608677acf69899a2",
+        "rgba": "cfdc0f983f1a1206554133bd1c3f0f32b29a04030f7423944c16190f82cbb6b1"
+      }
+    },
+    {
+      "res": 64,
+      "I": 16,
+      "P": 48,
+      "M0": 64,
+      "eq": false,
+      "on": {
+        "lat": "89d6eab63169b54c78d30ba02691c98005f97c9233e3024b487566d21b297edc",
+        "rgba": "187425767eb0d4455bd86da1412d74b3663cac92fee4ab18ac805564edba60d6"
+      },
+      "off": {
+        "lat": "34da959c068252ceddf3bafcbb3efc5c1097b1d09dda65582d17b60743bd2846",
+        "rgba": "8f236fe562bfb3a9cf62ab375991c215d6d8120fda835c8c932358db2202f7c4"
+      }
+    },
+    {
+      "res": 64,
+      "I": 16,
+      "P": 49,
+      "M0": 65,
+      "eq": false,
+      "on": {
+        "lat": "f0809b495ada0b7083b0f60aa80f2a590e68f7cc02f904661c76034e0875f7ad",
+        "rgba": "7ec3a6580a0106f4eae06d2035ab29a94b233e47f705f3f9faea9334a838f7fa"
+      },
+      "off": {
+        "lat": "5387cd88a6559831a722f00b54dbbaedb2fff3b1fe62bf58f0df545e32b2a007",
+        "rgba": "6c93c82e8b47db73a3f81b089cf7313dd13f07dc0237505833662d55c3d6b5bc"
+      }
+    },
+    {
+      "res": 64,
+      "I": 16,
+      "P": 495,
+      "M0": 511,
+      "eq": false,
+      "on": {
+        "lat": "e5ea76e1629948f850ee9b6ff1060726f7acff35c5249b430c26a479455b85cc",
+        "rgba": "f60054d15fe8c0463039bd1b7fbafba0099abc86408e6ea96dd145e9e102ad8b"
+      },
+      "off": {
+        "lat": "bd74ce9ecaea64d08e23f36aa72f3effafdbb207a988153c0010ee1664f4239e",
+        "rgba": "55d4cca8bdd0526fd49183e5d1fde523ac81bfe59965e4b45c254604cefe7e7b"
+      }
+    },
+    {
+      "res": 64,
+      "I": 16,
+      "P": 496,
+      "M0": 512,
+      "eq": false,
+      "on": {
+        "lat": "9af7fc38281854253582f07d19d203ed36a352c5f3943083b66c101d526016bc",
+        "rgba": "a780accba09348fd0194a8f113195aaa7940ab10df309a8baa11dfaa6074862c"
+      },
+      "off": {
+        "lat": "ac66a54c5f6a54792bdebee84254d61cfe6bb1aae3873c50ff2ee25d936b8894",
+        "rgba": "3b48c042d19210f8cdbbbbe5d0a1ec360d6796e663c6da39ce551ac315bc23dc"
+      }
+    },
+    {
+      "res": 256,
+      "I": 256,
+      "P": 33,
+      "M0": 289,
+      "eq": true,
+      "on": {
+        "lat": "30cac3bd29390e843835f5db5184638bf0d38a80692be53cfaa1b6ffc70b6294",
+        "rgba": "a283a8aa6af9f3aab8f522345a6f958c57f455fbe70f8fc6304492ed3672b0d4"
+      },
+      "off": {
+        "lat": "30cac3bd29390e843835f5db5184638bf0d38a80692be53cfaa1b6ffc70b6294",
+        "rgba": "a283a8aa6af9f3aab8f522345a6f958c57f455fbe70f8fc6304492ed3672b0d4"
+      }
+    },
+    {
+      "res": 256,
+      "I": 256,
+      "P": 255,
+      "M0": 511,
+      "eq": true,
+      "on": {
+        "lat": "b4541167315f759d8b37d2721829cc39aa43867020aa17fc1f461b8f3c0dd074",
+        "rgba": "fb490fb92f1a7416db97d851a89279ae07ad98e9112225c8dd38ed17074d6904"
+      },
+      "off": {
+        "lat": "b4541167315f759d8b37d2721829cc39aa43867020aa17fc1f461b8f3c0dd074",
+        "rgba": "fb490fb92f1a7416db97d851a89279ae07ad98e9112225c8dd38ed17074d6904"
+      }
+    },
+    {
+      "res": 256,
+      "I": 256,
+      "P": 256,
+      "M0": 512,
+      "eq": false,
+      "on": {
+        "lat": "25062dd37005228e40df0e781e3774abbaa75005e9c8f6ab925018634db232fe",
+        "rgba": "95e84498b47c0a2e92fcba6a413723d9c32cc9a696e639e716430dedbebdf273"
+      },
+      "off": {
+        "lat": "554231316b13b5162f4b5b0dcdad2d4a816715df0ad072d11ccad8cc28288c6e",
+        "rgba": "05c4f0cd734fef5f2a584fa90a20916ee87c720fc360bf4784e883443de7237f"
+      }
+    },
+    {
+      "res": 320,
+      "I": 400,
+      "P": 33,
+      "M0": 433,
+      "eq": true,
+      "on": {
+        "lat": "687616b4e7484ae6b5646a123e029c03fea8479bf734ed9175782bcd8ff5eb61",
+        "rgba": "7109f11904f934d84cdce2c296859262719ae058ae549e009790f04bcb144d49"
+      },
+      "off": {
+        "lat": "687616b4e7484ae6b5646a123e029c03fea8479bf734ed9175782bcd8ff5eb61",
+        "rgba": "7109f11904f934d84cdce2c296859262719ae058ae549e009790f04bcb144d49"
+      }
+    },
+    {
+      "res": 320,
+      "I": 400,
+      "P": 111,
+      "M0": 511,
+      "eq": true,
+      "on": {
+        "lat": "133d0a3ab68ce0562df0c81cbfe97c5c2379917d48cb9b4b1d2a89ba2f996d87",
+        "rgba": "f5cadda7a75ad819b92e50391d70db767e1b955d1f0e8a178089746cb83326e1"
+      },
+      "off": {
+        "lat": "133d0a3ab68ce0562df0c81cbfe97c5c2379917d48cb9b4b1d2a89ba2f996d87",
+        "rgba": "f5cadda7a75ad819b92e50391d70db767e1b955d1f0e8a178089746cb83326e1"
+      }
+    },
+    {
+      "res": 320,
+      "I": 400,
+      "P": 112,
+      "M0": 512,
+      "eq": false,
+      "on": {
+        "lat": "ae7ece9ea8d4057566f5f55adde29f23ea59808ccccd8393221c9e47bd6405b4",
+        "rgba": "98386f1fbe096aadb6ee02a98b57b05360e6f68bb1412e3232046c592d2e39e0"
+      },
+      "off": {
+        "lat": "39c273903d5fa5547025eefa6067f6ad8efd3a0b9d97d99f5995d500fc4e5e76",
+        "rgba": "f70eccd7ab05a46916acfa07598c43d1fe88ddd53e82f1ca821a65b255083bd9"
+      }
+    },
+    {
+      "res": 320,
+      "I": 400,
+      "P": 113,
+      "M0": 513,
+      "eq": false,
+      "on": {
+        "lat": "526445e6818dda87123d13e5782e67c3e19bc46b0a97256d26a8a7944fc5f708",
+        "rgba": "687fcf37fca9fa99f52d5c9ff96350eabc5c8690253ccd567fbadc222a768b5b"
+      },
+      "off": {
+        "lat": "1b5f9869d3981dbfe4f897682f6651278564cd702278f0e1244a2a82f0e6c9ca",
+        "rgba": "9185bd325cd0b4d2f5b59e0f28030d2b1f79c4463ae706ca232307855af09f24"
+      }
+    },
+    {
+      "res": 352,
+      "I": 484,
+      "P": 27,
+      "M0": 511,
+      "eq": true,
+      "on": {
+        "lat": "a65ac42e33b99dc9593f25afbecce44ed5ddd49b19f3083604cfb8fcdf1f475c",
+        "rgba": "6fa89ce7d4c31f2e13922c8cecf2b0a00a4b91bf2b2feb25652df44c757319be"
+      },
+      "off": {
+        "lat": "a65ac42e33b99dc9593f25afbecce44ed5ddd49b19f3083604cfb8fcdf1f475c",
+        "rgba": "6fa89ce7d4c31f2e13922c8cecf2b0a00a4b91bf2b2feb25652df44c757319be"
+      }
+    },
+    {
+      "res": 352,
+      "I": 484,
+      "P": 28,
+      "M0": 512,
+      "eq": false,
+      "on": {
+        "lat": "7915c7455ec270116a237b2a136fb877ae5d1718a7c76efff6d5906f1d4b4fbd",
+        "rgba": "e3b0dbdc72c28105cf0aebc91b4f7417141d352d6c876cb366036c9546a33723"
+      },
+      "off": {
+        "lat": "5c50b1a62c516d170d8247c1982b23dbedba6a29525ae5efb98b6af188bee872",
+        "rgba": "077ae252bc7c2752e685a49733cb37b119c4045096c09f058e0abc52f7016006"
+      }
+    },
+    {
+      "res": 352,
+      "I": 484,
+      "P": 33,
+      "M0": 517,
+      "eq": false,
+      "on": {
+        "lat": "8838bc5681f4ad9e86697a3a576a9892b063c7ff058350421c0f6e775f2f376b",
+        "rgba": "0ab89e617ac0dfd2bedb3898b2a216d393c5c96d12a46c86fb287aeca991383d"
+      },
+      "off": {
+        "lat": "fef2bc5572adb28f5d7fee777f8846ea47a725f7e5908b590633622fe9b0a4ed",
+        "rgba": "3301f47fd5f18b70508f2edc765c73fac6f172057ba3f44a22b03412b0e18b74"
+      }
+    },
+    {
+      "res": 352,
+      "I": 484,
+      "P": 63,
+      "M0": 547,
+      "eq": false,
+      "on": {
+        "lat": "59c4f0588bce834fb85510da523e72afba17ab03e1829aacbc7a17c2a95c7226",
+        "rgba": "752d4efbb093a2b2b7e309af81e9d12b72f22dfb850f78d3ca237663d685913f"
+      },
+      "off": {
+        "lat": "4d822b0afa43e372db73142d5ae51de295887c0b3ccc14e90ac5dce4d387c88a",
+        "rgba": "afebf9f7609c7ead668af855af6cc2ce49d94956222afb0608cdba8e242b1d7d"
+      }
+    },
+    {
+      "res": 352,
+      "I": 484,
+      "P": 64,
+      "M0": 548,
+      "eq": false,
+      "on": {
+        "lat": "fe58c20e8ea5ad094e3516db6603475c57eef2cb7a8090ade4e26dcb051304c3",
+        "rgba": "f0bc045b09f64f89de32608d16caf92dd2b268bf6446c9f4dcf5694e72b72b64"
+      },
+      "off": {
+        "lat": "aca0b81274eeb2acfd69d0d46e78da3e32dac71874aea1a04769c0d84706fe76",
+        "rgba": "9c2a7f46219c829d1b5d0476fb8faff6402423040f552eda9dada3adad4a9ae3"
+      }
+    },
+    {
+      "res": 368,
+      "I": 529,
+      "P": 1,
+      "M0": 530,
+      "eq": true,
+      "on": {
+        "lat": "f672ae64e7a5dc6a820cbacf9a6a5b6c228bf2f2746df1b87d6413e7c13c9010",
+        "rgba": "c55875e69a5adf991f4b317694c041b71ced601a40c311c1ceef32fec26b19d4"
+      },
+      "off": {
+        "lat": "f672ae64e7a5dc6a820cbacf9a6a5b6c228bf2f2746df1b87d6413e7c13c9010",
+        "rgba": "c55875e69a5adf991f4b317694c041b71ced601a40c311c1ceef32fec26b19d4"
+      }
+    },
+    {
+      "res": 368,
+      "I": 529,
+      "P": 33,
+      "M0": 562,
+      "eq": true,
+      "on": {
+        "lat": "2892d16d7749ced7e74c8fa973be4cd794ebb2c7eead288a427dea1b57a4ab19",
+        "rgba": "cd4e55ca2a79d81fc76a2c4084c1b7b214e3cb836dc5a0dbcb0537fc04165cfd"
+      },
+      "off": {
+        "lat": "2892d16d7749ced7e74c8fa973be4cd794ebb2c7eead288a427dea1b57a4ab19",
+        "rgba": "cd4e55ca2a79d81fc76a2c4084c1b7b214e3cb836dc5a0dbcb0537fc04165cfd"
+      }
+    },
+    {
+      "res": 384,
+      "I": 576,
+      "P": 33,
+      "M0": 609,
+      "eq": true,
+      "on": {
+        "lat": "0ecca111ab38c397226492467d74474385c69f4bddcaeb3af6e1101968da4f37",
+        "rgba": "f3f507734c1d69c235ee334aa7742bc7682fdb26a08153af05bfdad16de98547"
+      },
+      "off": {
+        "lat": "0ecca111ab38c397226492467d74474385c69f4bddcaeb3af6e1101968da4f37",
+        "rgba": "f3f507734c1d69c235ee334aa7742bc7682fdb26a08153af05bfdad16de98547"
+      }
+    },
+    {
+      "res": 384,
+      "I": 576,
+      "P": 64,
+      "M0": 640,
+      "eq": true,
+      "on": {
+        "lat": "022c8553b8d1722970085f13308e80ac49c5bbde7675569d3bd4a5c760696b4f",
+        "rgba": "a1f3f92f0c3b39140e8cec11679a10c3225956435994062549531ea58efec6ab"
+      },
+      "off": {
+        "lat": "022c8553b8d1722970085f13308e80ac49c5bbde7675569d3bd4a5c760696b4f",
+        "rgba": "a1f3f92f0c3b39140e8cec11679a10c3225956435994062549531ea58efec6ab"
+      }
+    }
+  ]
+}

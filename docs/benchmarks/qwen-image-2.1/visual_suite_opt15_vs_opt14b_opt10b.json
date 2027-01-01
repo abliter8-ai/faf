@@ -1,0 +1,128 @@
+[
+  {
+    "id": "vis_photo_irish",
+    "eq_vs_opt14b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "eq_vs_opt10b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "png_lossless": true,
+    "png_bytes": 2472617,
+    "png_sha256": "edef41a9ae7629a0a912feebb0693149cab6f4d88bf2645115ffa7efdeee0229"
+  },
+  {
+    "id": "vis_anatomy_hands",
+    "eq_vs_opt14b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "eq_vs_opt10b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "png_lossless": true,
+    "png_bytes": 3188680,
+    "png_sha256": "f951759d3e11dc8a5fd4077309ac98b87acf42f437aebcff84e83174a05c38ae"
+  },
+  {
+    "id": "vis_typography_harbor",
+    "eq_vs_opt14b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "eq_vs_opt10b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "png_lossless": true,
+    "png_bytes": 3291029,
+    "png_sha256": "046cc9f38d20f403ee48c170448d877f65124d5e6bebcd5e23a257401bf1146a"
+  },
+  {
+    "id": "vis_spatial_books",
+    "eq_vs_opt14b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "eq_vs_opt10b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "png_lossless": true,
+    "png_bytes": 3008030,
+    "png_sha256": "7d395e4a4b028adddea7afff2bc1838731ed31f11e6ab163e816cd3492c0367f"
+  },
+  {
+    "id": "vis_multilingual_jp",
+    "eq_vs_opt14b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "eq_vs_opt10b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "png_lossless": true,
+    "png_bytes": 3161385,
+    "png_sha256": "e3216cbe807dc57b0b9d879aee8b0437a6b5d6e5e4d8239fad9def13d62466b6"
+  },
+  {
+    "id": "vis_composition_cafe",
+    "eq_vs_opt14b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "eq_vs_opt10b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "png_lossless": true,
+    "png_bytes": 3041317,
+    "png_sha256": "274e2541ddc5a14ea20b7a24d3a8f5fd5ddf66c6c8c8078660d88ba3f785e586"
+  },
+  {
+    "id": "vis_transparency_badge",
+    "eq_vs_opt14b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "eq_vs_opt10b": {
+      "cond_bf16.bin": true,
+      "final_lat_f32.bin": true,
+      "vae_in_f32.bin": true,
+      "rgba_u8.bin": true
+    },
+    "png_lossless": true,
+    "png_bytes": 798742,
+    "png_sha256": "109698be87916f05192d2d589960b6e1f76146f2ff2507dd75f18f3d1b828d50"
+  }
+]

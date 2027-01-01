@@ -1,0 +1,117 @@
+{
+  "binary": "faf_image_bridge_opt15",
+  "sha256": "de20a327f95a042fa9902f684a1fdd5bb9874214c79c4df20448981ebf3b4072",
+  "all_7_exact_vs_opt14b_and_opt10b": true,
+  "prefix_1024_all_ok": true,
+  "all_22_opt15_eq_opt14b_off": true,
+  "det": [
+    {
+      "res": 64,
+      "P": 48,
+      "latent_bit_identical": true
+    },
+    {
+      "res": 352,
+      "P": 63,
+      "latent_bit_identical": true
+    },
+    {
+      "res": 1024,
+      "P": 63,
+      "latent_bit_identical": true
+    }
+  ],
+  "cmp_vs_opt14b_raw": [
+    {
+      "res": 64,
+      "P": 48,
+      "M0": 64,
+      "opt14b_on_vs_off_lat": {
+        "exact": false,
+        "cos": 0.9990521718602785,
+        "max_abs": 0.20064763724803925
+      },
+      "opt14b_on_vs_off_rgba_exact": false,
+      "opt15_on_eq_opt14b_off": true,
+      "opt15_off_eq_opt14b_off": true
+    },
+    {
+      "res": 64,
+      "P": 496,
+      "M0": 512,
+      "opt14b_on_vs_off_lat": {
+        "exact": false,
+        "cos": 0.5622810742089097,
+        "max_abs": 2.8851125836372375
+      },
+      "opt14b_on_vs_off_rgba_exact": false,
+      "opt15_on_eq_opt14b_off": true,
+      "opt15_off_eq_opt14b_off": true
+    },
+    {
+      "res": 256,
+      "P": 256,
+      "M0": 512,
+      "opt14b_on_vs_off_lat": {
+        "exact": false,
+        "cos": 0.7347084033265715,
+        "max_abs": 2.52424019575119
+      },
+      "opt14b_on_vs_off_rgba_exact": false,
+      "opt15_on_eq_opt14b_off": true,
+      "opt15_off_eq_opt14b_off": true
+    },
+    {
+      "res": 320,
+      "P": 112,
+      "M0": 512,
+      "opt14b_on_vs_off_lat": {
+        "exact": false,
+        "cos": 0.6453257098990534,
+        "max_abs": 1.8812763094902039
+      },
+      "opt14b_on_vs_off_rgba_exact": false,
+      "opt15_on_eq_opt14b_off": true,
+      "opt15_off_eq_opt14b_off": true
+    },
+    {
+      "res": 352,
+      "P": 28,
+      "M0": 512,
+      "opt14b_on_vs_off_lat": {
+        "exact": false,
+        "cos": 0.5595084520121939,
+        "max_abs": 2.6415148079395294
+      },
+      "opt14b_on_vs_off_rgba_exact": false,
+      "opt15_on_eq_opt14b_off": true,
+      "opt15_off_eq_opt14b_off": true
+    },
+    {
+      "res": 352,
+      "P": 33,
+      "M0": 517,
+      "opt14b_on_vs_off_lat": {
+        "exact": false,
+        "cos": 0.5415597321732448,
+        "max_abs": 3.6919609010219574
+      },
+      "opt14b_on_vs_off_rgba_exact": false,
+      "opt15_on_eq_opt14b_off": true,
+      "opt15_off_eq_opt14b_off": true
+    },
+    {
+      "res": 352,
+      "P": 63,
+      "M0": 547,
+      "opt14b_on_vs_off_lat": {
+        "exact": false,
+        "cos": 0.5970269657957761,
+        "max_abs": 3.1167560815811157
+      },
+      "opt14b_on_vs_off_rgba_exact": false,
+      "opt15_on_eq_opt14b_off": true,
+      "opt15_off_eq_opt14b_off": true
+    }
+  ]
+}

@@ -64,8 +64,8 @@ struct ScopedGpuTimer {
 
 void linear_q8_prepacked(const uint16_t *x_packed, const uint16_t *x_raw, const QWeightView &w,
                          uint16_t *y, int64_t M, uint16_t *expand_ws, hipStream_t stream,
-                         size_t ws_bytes = kExpandWsBytes) {
-    if (M >= 64) {
+                         size_t ws_bytes = kExpandWsBytes, bool use_wmma = true) {
+    if (use_wmma) {
         kernels::linear_q8_wmma_packed(x_packed, w.q8, y, M, Act::BF16, stream, expand_ws, ws_bytes);
     } else {
         kernels::linear_q8(x_raw, w.q8, y, M, Act::BF16, Act::BF16, stream);
@@ -265,6 +265,18 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
     }
 
     const int64_t pref_rows = use_prefix_cache ? 0 : P;
+    // Unified dispatch & prefix-cache layout contract across all resolutions:
+    //  - HKVD ([H, P, 128]) vs token-major ([P, H, 128]): fill and use must match, so when prefix caching is active
+    //    gate HKVD on image tokens I>=512 (keeps I<512 resolutions like 256/320/352 consistent even when P+I>=512).
+    //  - WMMA Q8 (FP16) vs linear_q8 (BF16) and FlashAttention vs scalar block_causal: gate on total sequence P+I>=64
+    //    so step 0 (M=P+I), cached steps (M=I), and prefix_cache=off share identical arithmetic kernels.
+    if (use_prefix_cache) {
+        FAF_CHECK(cache_prefix_len_ == P && cache_lh_ == lh && cache_lw_ == lw,
+                  "DiT: prefix cache shape mismatch (have P=", cache_prefix_len_, " lh=", cache_lh_, " lw=", cache_lw_,
+                  ", need P=", P, " lh=", lh, " lw=", lw, ")");
+    }
+    const bool allow_hkvd = use_prefix_cache ? cache_is_hkvd_ : (fill_prefix_cache ? (I >= 512) : (M >= 512));
+    const bool use_wmma_q8 = (P + I >= 64);
 
     // 32 single-stream transformer blocks
     bool prepacked_qkv = false;
@@ -279,12 +291,12 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
         bool qkv_hkvd = false;
         {
             ScopedGpuTimer tm(profile ? &profile->attn_proj_ms : nullptr, stream);
-            if (!prepacked_qkv && M >= 64) {
+            if (!prepacked_qkv && use_wmma_q8) {
                 ScopedGpuTimer tp(profile ? &profile->qkv_pack_ms : nullptr, stream);
                 kernels::linear_pack_x_f16(xn_.get(), x_packed_.get(), M, kD, Act::BF16, stream);
             }
             const bool save_ckv = fill_prefix_cache && !use_prefix_cache;
-            if (M >= 512 && b.to_q.bits == 8 && b.to_k.bits == 8 && b.to_v.bits == 8 &&
+            if (allow_hkvd && M >= 512 && b.to_q.bits == 8 && b.to_k.bits == 8 && b.to_v.bits == 8 &&
                 b.to_q.q8.G == 64 && b.to_k.q8.G == 64 && b.to_v.q8.G == 64) {
                 bool fq = false, fk = false, fv = false;
                 const float *pos_cur = pos3_.get() + (use_prefix_cache ? P * 3 : 0);
@@ -314,10 +326,20 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
                 qkv_hkvd = fq && fk && fv;
             }
             if (!qkv_hkvd) {
-                { ScopedGpuTimer tq(profile ? &profile->q_proj_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), xn_.get(), b.to_q, q_.get(), M, expand_ws_.get(), stream, kExpandWsQkvO); }
-                { ScopedGpuTimer tk(profile ? &profile->k_proj_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), xn_.get(), b.to_k, k_.get(), M, expand_ws_.get(), stream, kExpandWsQkvO); }
-                { ScopedGpuTimer tv(profile ? &profile->v_proj_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), xn_.get(), b.to_v, v_.get(), M, expand_ws_.get(), stream, kExpandWsQkvO); }
+                { ScopedGpuTimer tq(profile ? &profile->q_proj_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), xn_.get(), b.to_q, q_.get(), M, expand_ws_.get(), stream, kExpandWsQkvO, use_wmma_q8); }
+                { ScopedGpuTimer tk(profile ? &profile->k_proj_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), xn_.get(), b.to_k, k_.get(), M, expand_ws_.get(), stream, kExpandWsQkvO, use_wmma_q8); }
+                { ScopedGpuTimer tv(profile ? &profile->v_proj_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), xn_.get(), b.to_v, v_.get(), M, expand_ws_.get(), stream, kExpandWsQkvO, use_wmma_q8); }
                 qk_roped = false;
+            }
+            if (save_ckv && i == 0) {
+                cache_is_hkvd_ = qkv_hkvd;
+                cache_prefix_len_ = P;
+                cache_lh_ = lh;
+                cache_lw_ = lw;
+            } else if (save_ckv || use_prefix_cache) {
+                FAF_CHECK(qkv_hkvd == cache_is_hkvd_,
+                          "DiT: prefix cache HKVD layout mismatch at layer ", i,
+                          " (cache=", cache_is_hkvd_, ", cur=", qkv_hkvd, ")");
             }
         }
         if (!qk_roped) {
@@ -337,20 +359,17 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
             ScopedGpuTimer tm(profile ? &profile->attn_ms : nullptr, stream);
             const uint16_t *ckp = use_prefix_cache ? cache_k_[(size_t)i].get() : nullptr;
             const uint16_t *cvp = use_prefix_cache ? cache_v_[(size_t)i].get() : nullptr;
-            if (P + I >= 64) {
-                if (qkv_hkvd && M >= 64) {
+            if (use_wmma_q8) {
+                if (qkv_hkvd) {
                     kernels::qi_flash_attn_8w_pack_f16_hkvd_bf16x2(q_.get(), k_.get(), v_.get(), ckp, cvp,
                                                                    attn_out_.get(), x_packed_.get(),
                                                                    P, I, kHeads, use_prefix_cache, stream);
                     attn_prepacked = true;
-                } else if (M >= 64) {
+                } else {
                     kernels::qi_flash_attn_8w_pack_f16_bf16x2(q_.get(), k_.get(), v_.get(), ckp, cvp,
                                                               attn_out_.get(), x_packed_.get(),
                                                               P, I, kHeads, use_prefix_cache, stream);
                     attn_prepacked = true;
-                } else {
-                    kernels::qi_flash_attn_8w_bf16x2(q_.get(), k_.get(), v_.get(), ckp, cvp,
-                                                     attn_out_.get(), P, I, kHeads, use_prefix_cache, stream);
                 }
             } else {
                 kernels::qi_block_causal_attn_bf16(q_.get(), k_.get(), v_.get(), ckp, cvp,
@@ -360,7 +379,7 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
         bool o_res_fused = false;
         {
             ScopedGpuTimer tm(profile ? &profile->attn_proj_ms : nullptr, stream);
-            if (!attn_prepacked && M >= 64) {
+            if (!attn_prepacked && use_wmma_q8) {
                 ScopedGpuTimer tp(profile ? &profile->out_pack_ms : nullptr, stream);
                 kernels::linear_pack_x_f16(attn_out_.get(), x_packed_.get(), M, kD, Act::BF16, stream);
             }
@@ -373,7 +392,7 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
             }
             if (!o_res_fused) {
                 ScopedGpuTimer to(profile ? &profile->o_proj_ms : nullptr, stream);
-                linear_q8_prepacked(x_packed_.get(), attn_out_.get(), b.to_out, proj_out_.get(), M, expand_ws_.get(), stream, kExpandWsQkvO);
+                linear_q8_prepacked(x_packed_.get(), attn_out_.get(), b.to_out, proj_out_.get(), M, expand_ws_.get(), stream, kExpandWsQkvO, use_wmma_q8);
             }
         }
         bool prepacked_ffn = false;
@@ -382,7 +401,7 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
             kernels::qi_modnorm_pack_f16_d4096(x_.get(), s2p_.get(), s2i_.get(),
                                                x_packed_.get(), M, pref_rows, kRmsEps, stream);
             prepacked_ffn = true;
-        } else if (M >= 64 && kD == 4096) {
+        } else if (use_wmma_q8 && kD == 4096) {
             ScopedGpuTimer tm(profile ? &profile->residual_ms : nullptr, stream);
             kernels::qi_gated_res_modnorm_pack_f16_d4096(x_.get(), proj_out_.get(),
                                                          g1p_.get(), g1i_.get(),
@@ -403,7 +422,7 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
         bool d_res_fused = false;
         {
             ScopedGpuTimer tm(profile ? &profile->ffn_ms : nullptr, stream);
-            if (!prepacked_ffn && M >= 64) {
+            if (!prepacked_ffn && use_wmma_q8) {
                 ScopedGpuTimer tp(profile ? &profile->ffn_pack_in_ms : nullptr, stream);
                 kernels::linear_pack_x_f16(xn_.get(), x_packed_.get(), M, kD, Act::BF16, stream);
             }
@@ -424,10 +443,10 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
             }
             if (!fused_gu) {
                 FAF_CHECK(M <= 512, "DiT: unfused FFN fallback only sized for M<=512, got ", M);
-                { ScopedGpuTimer tg(profile ? &profile->ffn_gate_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), xn_.get(), b.gate_layer, gate_.get(), M, expand_ws_.get(), stream); }
-                { ScopedGpuTimer tu(profile ? &profile->ffn_up_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), xn_.get(), b.proj, up_.get(), M, expand_ws_.get(), stream); }
+                { ScopedGpuTimer tg(profile ? &profile->ffn_gate_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), xn_.get(), b.gate_layer, gate_.get(), M, expand_ws_.get(), stream, kExpandWsBytes, use_wmma_q8); }
+                { ScopedGpuTimer tu(profile ? &profile->ffn_up_ms : nullptr, stream); linear_q8_prepacked(x_packed_.get(), xn_.get(), b.proj, up_.get(), M, expand_ws_.get(), stream, kExpandWsBytes, use_wmma_q8); }
                 { ScopedGpuTimer ts(profile ? &profile->ffn_swiglu_ms : nullptr, stream); kernels::qi_swiglu_sep_bf16(gate_.get(), up_.get(), act_.get(), M * kInter, stream); }
-                if (M >= 64) {
+                if (use_wmma_q8) {
                     ScopedGpuTimer tpa(profile ? &profile->ffn_pack_act_ms : nullptr, stream);
                     kernels::linear_pack_x_f16(act_.get(), x_packed_ffn_.get(), M, kInter, Act::BF16, stream);
                 }
@@ -441,7 +460,7 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
             }
             if (!d_res_fused) {
                 ScopedGpuTimer td(profile ? &profile->ffn_down_ms : nullptr, stream);
-                linear_q8_prepacked(down_packed, act_.get(), b.out, mlp_out_.get(), M, expand_ws_.get(), stream, ws_dn);
+                linear_q8_prepacked(down_packed, act_.get(), b.out, mlp_out_.get(), M, expand_ws_.get(), stream, ws_dn, use_wmma_q8);
             }
         }
         if (d_res_fused) {
@@ -453,7 +472,7 @@ void QwenImage21Dit::forward_velocity(const ConditioningInput &cond, const float
             } else {
                 prepacked_qkv = false;
             }
-        } else if (M >= 64 && kD == 4096 && i + 1 < kLayers) {
+        } else if (use_wmma_q8 && kD == 4096 && i + 1 < kLayers) {
             ScopedGpuTimer tm(profile ? &profile->residual_ms : nullptr, stream);
             kernels::qi_gated_res_modnorm_pack_f16_d4096(x_.get(), mlp_out_.get(),
                                                          g2p_.get(), g2i_.get(),
